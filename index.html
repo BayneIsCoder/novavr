@@ -702,8 +702,12 @@ function animateKeys(dt) {
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
-  // TODO: add your ExpressTURN server here, for example:
-  // { urls: 'turn:YOUR-SERVER.expressturn.com:3478', username: 'YOUR_USERNAME', credential: 'YOUR_PASSWORD' },
+  // ExpressTURN relay (used only when a direct connection can't be made)
+  {
+    urls: ['turn:free.expressturn.com:3478?transport=udp', 'turn:free.expressturn.com:3478?transport=tcp'],
+    username: '000000002109455566',
+    credential: 'aGq7rnB2IsmNkLhPrs5lRlWOEkc='
+  },
 ];
 const ROOM_PREFIX = 'nova-vr-hands-room-';
 const net = { peer: null, conns: new Map(), host: false, room: null, hostConn: null };
