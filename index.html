@@ -58,7 +58,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 const V = THREE.Vector3;
 
 // ---------- tuning ----------
-const G = 6.5;            // gravity (lower than real-world 9.8 for floatier jumps)
+const G = 5.0;            // gravity (lower than real-world 9.8 for floatier jumps)
 const HAND_R = 0.045;     // hand collision radius
 const FLOOR = -0.3;       // rig rests this far below ground (makes you "shorter", ground easier to reach)
 const JUMP_MULT = 1.15;   // velocity boost on release
@@ -985,10 +985,14 @@ function outStream() {
   if (!voice.silent && actx) voice.silent = actx.createMediaStreamDestination().stream;
   return voice.silent;
 }
-async function startMic() {
+function startMic() {
   if (!actx) initAudio();
   if (actx && actx.state !== 'running') actx.resume();
-  if (voice.mic || voice.micState === 'asking') return;
+  if (voice.mic) return Promise.resolve();
+  if (!voice.micPromise) voice.micPromise = askMic().finally(() => { voice.micPromise = null; });
+  return voice.micPromise;
+}
+async function askMic() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { voice.micState = 'unavailable'; drawScreen(); return; }
   voice.micState = 'asking'; drawScreen();
   try {
@@ -1531,7 +1535,7 @@ function exitFlat() {
   camera.position.set(0, 0, 0);
   camera.rotation.set(0, 0, 0);
 }
-document.getElementById('flat').addEventListener('click', enterFlat);
+document.getElementById('flat').addEventListener('click', () => { enterFlat(); startMic(); });
 document.getElementById('exit').addEventListener('click', exitFlat);
 
 // mouse look
@@ -1646,7 +1650,7 @@ function flatUpdate(dt) {
   vel.z += (tz - vel.z) * k;
 
   if (wantJump && grounded) {
-    vel.y = 4.2;
+    vel.y = 3.7;
     tapFx({}, 0.7);
   }
   wantJump = false;
@@ -1710,9 +1714,18 @@ if (!navigator.xr) {
     if (!ok) { btn.textContent = 'VR NOT SUPPORTED'; btn.disabled = true; }
   });
 }
+let micAsked = false;
 btn.addEventListener('click', async () => {
   if (session) { session.end(); return; }
   if (!actx) initAudio(); else actx.resume();
+  // ask for the microphone BEFORE going into VR (prompts are hard to answer inside the headset)
+  if (!micAsked) {
+    micAsked = true;
+    btn.disabled = true;
+    btn.textContent = 'ALLOW MIC...';
+    await startMic();
+    btn.disabled = false;
+  }
   try {
     session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
     await renderer.xr.setSession(session);
@@ -1723,6 +1736,8 @@ btn.addEventListener('click', async () => {
   } catch (e) {
     console.error(e);
     session = null;
+    // the browser may need a fresh tap after the mic prompt
+    btn.textContent = 'TAP AGAIN TO ENTER VR';
   }
 });
 addEventListener('resize', () => {
