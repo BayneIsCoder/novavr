@@ -51,6 +51,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const V = THREE.Vector3;
 
@@ -313,24 +314,25 @@ function makeArm() {
   return a;
 }
 
-// hands: little palm with three long round fingers
+// hands (from the drawing): a rounded square palm, two tall rounded fingers, and a stubby thumb out the side
+const handMat = toon(SKIN);
+function blockPart(w, h, d, r, x, y, z) {
+  const geo = new RoundedBoxGeometry(w, h, d, 3, r);
+  const o = 0.0035; // outline thickness in meters
+  const m = outlined(geo, handMat, new V(1 + 2 * o / w, 1 + 2 * o / h, 1 + 2 * o / d));
+  m.position.set(x, y, z);
+  return m;
+}
 function makeHand(isLeft) {
   const h = new THREE.Group();
-  const palm = outlined(new THREE.SphereGeometry(1, 16, 12), toon(SKIN), 1.15);
-  palm.scale.set(0.03, 0.022, 0.034);
-  h.add(palm);
-  const fingerGeo = new THREE.CapsuleGeometry(0.011, 0.055, 4, 8);
-  fingerGeo.rotateX(Math.PI / 2);
-  fingerGeo.translate(0, 0, -0.035);
-  const spread = [-0.45, 0, 0.45];
-  spread.forEach((a, i) => {
-    const f = outlined(fingerGeo, toon(SKIN), 1.18);
-    const thumb = (isLeft ? i === 2 : i === 0);
-    f.position.set(Math.sin(a) * 0.02, thumb ? -0.006 : 0, -0.02);
-    f.rotation.y = a * (thumb ? 1.4 : 1);
-    if (thumb) f.scale.setScalar(0.8);
-    h.add(f);
-  });
+  // palm (fingers point forward along -Z, palm faces down)
+  h.add(blockPart(0.072, 0.03, 0.07, 0.012, 0, 0, 0));
+  // two fingers side by side
+  h.add(blockPart(0.03, 0.026, 0.07, 0.012, -0.018, 0, -0.068));
+  h.add(blockPart(0.03, 0.026, 0.07, 0.012, 0.018, 0, -0.068));
+  // thumb sticking out the inner side
+  const side = isLeft ? 1 : -1;
+  h.add(blockPart(0.045, 0.024, 0.028, 0.01, side * 0.052, 0, -0.008));
   return h;
 }
 
@@ -1073,7 +1075,7 @@ function flatUpdate(dt) {
       -0.26 + Math.max(0, Math.sin(p)) * 0.1 * amp + air * 0.18 - pitch * 0.05,
       -0.42 - Math.cos(p) * 0.16 * amp
     );
-    h.grip.rotation.set(-0.5 - air * 0.6, side * -0.2, side * 0.15);
+    h.grip.rotation.set(0.75 - air * 0.4, side * -0.15, side * 0.1);
   });
 }
 
