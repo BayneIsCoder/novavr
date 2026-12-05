@@ -797,7 +797,7 @@ const ICE_SERVERS = [
   },
 ];
 const ROOM_PREFIX = 'nova-vr-hands-room-';
-const net = { peer: null, conns: new Map(), host: false, room: null, hostConn: null };
+const net = { peer: null, conns: new Map(), host: false, room: null, hostConn: null, lastHostMsg: 0 };
 const remotes = new Map();
 let sendTimer = 0;
 
@@ -846,8 +846,11 @@ function joinClient() {
     if (net.peer !== p) return;
     const c = p.connect(ROOM_PREFIX + room, { serialization: 'json' });
     net.hostConn = c;
+    net.lastHostMsg = performance.now();
     addConn(c);
     setStatus(`joining ${room}...`);
+    // if the host never answers (e.g. it just crashed), take over / try again
+    setTimeout(() => { if (net.peer === p && net.hostConn === c && !c.open) migrate(p, room); }, 8000);
   });
   p.on('disconnected', () => { if (net.peer === p && !p.destroyed) p.reconnect(); });
   p.on('error', (e) => {
@@ -857,7 +860,11 @@ function joinClient() {
   });
 }
 
+// the host left: everyone else races to become the new host under the same room code;
+// one wins, the rest connect to them. Everybody ends up back together automatically.
 function migrate(oldPeer, room) {
+  if (net.room !== room || net.peer !== oldPeer || oldPeer._novaMigrating) return;
+  oldPeer._novaMigrating = true;
   setStatus('host left, reconnecting...');
   setTimeout(() => {
     if (net.room !== room || net.peer !== oldPeer) return;
@@ -872,6 +879,7 @@ function migrate(oldPeer, room) {
 function addConn(c) {
   c.on('open', () => {
     net.conns.set(c.peer, c);
+    if (c === net.hostConn) net.lastHostMsg = performance.now();
     if (!net.host) setStatus(`in room ${net.room}`);
     drawScreen();
   });
@@ -896,6 +904,7 @@ function netLeave() {
 }
 
 function onMsg(m, from) {
+  if (from === net.hostConn) net.lastHostMsg = performance.now();
   if (m && (m.t === 'tag' || m.t === 'tagreq')) { onTagMsg(m, from); return; }
   if (!m || m.t !== 's' || typeof m.id !== 'string' || !Array.isArray(m.d) || m.d.length !== 29 || !m.d.every(Number.isFinite)) return;
   if (net.peer && m.id === net.peer.id) return;
@@ -924,6 +933,10 @@ function myState(handList) {
 }
 
 function netTick(dt, handList) {
+  // host went silent (crashed / lost internet): don't wait for the slow WebRTC timeout
+  if (net.room && !net.host && net.hostConn && net.hostConn.open && performance.now() - net.lastHostMsg > 6000) {
+    migrate(net.peer, net.room);
+  }
   sendTimer += dt;
   if (sendTimer < 0.05 || !net.peer || !net.conns.size) return;
   sendTimer = 0;
@@ -1740,6 +1753,11 @@ btn.addEventListener('click', async () => {
     btn.textContent = 'TAP AGAIN TO ENTER VR';
   }
 });
+// host keep-alive that still runs when the tab is in the background
+setInterval(() => {
+  if (net.host) for (const c of net.conns.values()) if (c.open) c.send({ t: 'ka' });
+}, 1000);
+addEventListener('pagehide', () => { if (net.peer) { try { net.peer.destroy(); } catch (e) {} } });
 addEventListener('resize', () => {
   if (renderer.xr.isPresenting) return;
   renderer.setSize(innerWidth, innerHeight);
