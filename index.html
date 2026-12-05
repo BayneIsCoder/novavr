@@ -43,7 +43,7 @@
 <div id="hud">
   <button id="exit">EXIT</button>
   <div id="cross"></div>
-  <div id="help">click to look around · WASD move · SPACE jump · Q / E or hold mouse buttons to make fists · click keys on the computer to type · ESC free mouse</div>
+  <div id="help">click to look around · WASD move · SPACE jump · Q / E or hold mouse buttons to make fists · M mute · click keys on the computer to type · ESC free mouse</div>
   <div id="stick"><div id="knob"></div></div>
   <button id="jump">JUMP</button>
   <button id="fist">FIST</button>
@@ -228,6 +228,8 @@ scene.add(frame);
 const SKIN = 0xf3f0ea, BELLY = 0xa3a3a3, DARK = 0x3a3a3a;
 const outlineMat = new THREE.MeshBasicMaterial({ color: 0x2b2b2b, side: THREE.BackSide });
 const toon = (c) => new THREE.MeshToonMaterial({ color: c });
+// skin materials are per-avatar so a player can be recolored (e.g. purple when IT in tag)
+function skinMat() { const m = toon(SKIN); m.userData.skin = true; return m; }
 function outlined(geo, mat, s = 1.07) {
   const m = new THREE.Mesh(geo, mat);
   const o = new THREE.Mesh(geo, outlineMat);
@@ -240,7 +242,7 @@ function outlined(geo, mat, s = 1.07) {
 const HEAD_R = 0.17;
 function makeHead() {
 const headG = new THREE.Group();
-headG.add(outlined(new THREE.SphereGeometry(HEAD_R, 32, 24), toon(SKIN), 1.05));
+headG.add(outlined(new THREE.SphereGeometry(HEAD_R, 32, 24), skinMat(), 1.05));
 
 function onFace(x, y, out = 0) {
   const d = new V(x, y, -1).normalize();
@@ -294,7 +296,7 @@ scene.add(headG);
 // body: chunky rounded torso with grey belly oval
 function makeBody() {
 const body = new THREE.Group();
-const torso = outlined(new THREE.CapsuleGeometry(0.16, 0.16, 8, 20), toon(SKIN), 1.05);
+const torso = outlined(new THREE.CapsuleGeometry(0.16, 0.16, 8, 20), skinMat(), 1.05);
 torso.scale.set(1.25, 1, 0.78);
 body.add(torso);
 const belly = outlined(new THREE.SphereGeometry(1, 24, 16), toon(BELLY), new V(1.08, 1.08, 1.4));
@@ -310,14 +312,14 @@ scene.add(body);
 const armGeo = new THREE.CylinderGeometry(0.016, 0.016, 1, 10, 1, true);
 armGeo.translate(0, 0.5, 0);
 function makeArm() {
-  const a = outlined(armGeo, toon(SKIN), new V(1.5, 1, 1.5));
+  const a = outlined(armGeo, skinMat(), new V(1.5, 1, 1.5));
   a.visible = false;
   scene.add(a);
   return a;
 }
 
 // hands (from the drawing): a rounded square palm, two tall rounded fingers, and a stubby thumb out the side
-const handMat = toon(SKIN);
+let handMat = null; // set per hand in makeHand
 function blockPart(w, h, d, r, x, y, z) {
   const geo = new RoundedBoxGeometry(w, h, d, 3, r);
   const o = 0.0035; // outline thickness in meters
@@ -336,6 +338,7 @@ function makeFinger(x) {
   return { base, mid };
 }
 function makeHand(isLeft) {
+  handMat = skinMat();
   const h = new THREE.Group();
   // palm (fingers point forward along -Z, palm faces down)
   h.add(blockPart(0.072, 0.03, 0.07, 0.012, 0, 0, 0));
@@ -361,7 +364,12 @@ function makeHand(isLeft) {
   h.userData.curlToward = (tgt, k) => {
     h.userData.setCurl(cur[0] + (tgt[0] - cur[0]) * k, cur[1] + (tgt[1] - cur[1]) * k, cur[2] + (tgt[2] - cur[2]) * k);
   };
-  return h;
+  // roll the hand 90° so the palms face the center (thumbs on top)
+  const holder = new THREE.Group();
+  h.rotation.z = isLeft ? Math.PI / 2 : -Math.PI / 2;
+  holder.add(h);
+  holder.userData = h.userData;
+  return holder;
 }
 
 // head only visible in the mirror (so it doesn't block your own view)
@@ -388,6 +396,7 @@ for (let i = 0; i < 2; i++) {
     if (h.visual) grip.remove(h.visual);
     h.visual = makeHand(h.handed === 'left');
     grip.add(h.visual);
+    tag.myTint = null; // recolor the new hand if needed
   });
   grip.addEventListener('disconnected', () => { h.source = null; h.touching = false; h.arm.visible = false; });
   hands.push(h);
@@ -603,9 +612,9 @@ const KEY_ROWS = [
   'QWERTYUIOP'.split(''),
   [...'ASDFGHJKL', 'DEL'],
   [...'ZXCVBNM', 'SPACE'],
-  ['ROOM', 'NAME', 'JOIN', 'LEAVE']
+  ['ROOM', 'NAME', 'JOIN', 'LEAVE', 'MIC']
 ];
-const KEY_W = { DEL: 1.5, SPACE: 2.5, ROOM: 2.5, NAME: 2.5, JOIN: 2.5, LEAVE: 2.5 };
+const KEY_W = { DEL: 1.5, SPACE: 2.5, ROOM: 2.2, NAME: 2.2, JOIN: 2.2, LEAVE: 2.2, MIC: 2.2 };
 const keyMeshes = [];
 const keySideMat = new THREE.MeshLambertMaterial({ color: 0xd9d0ee });
 KEY_ROWS.forEach((row, r) => {
@@ -618,7 +627,7 @@ KEY_ROWS.forEach((row, r) => {
     cv.width = Math.round(64 * w / KU); cv.height = 64;
     const g = cv.getContext('2d');
     const special = k.length > 1;
-    g.fillStyle = k === 'JOIN' ? '#9be59b' : k === 'LEAVE' ? '#ff9e9e' : special ? '#cdb6ff' : '#f6f2ff';
+    g.fillStyle = k === 'JOIN' ? '#9be59b' : k === 'LEAVE' ? '#ff9e9e' : k === 'MIC' ? '#ffe08a' : special ? '#cdb6ff' : '#f6f2ff';
     g.fillRect(0, 0, cv.width, 64);
     g.fillStyle = '#2a1450';
     g.font = `bold ${special ? 24 : 36}px system-ui, sans-serif`;
@@ -681,6 +690,7 @@ function pressKey(m) {
   } else if (k === 'JOIN') {
     if (roomText.length) netJoin(roomText); else netStatus = 'type a room code first';
   } else if (k === 'LEAVE') netLeave();
+  else if (k === 'MIC') { if (!voice.mic) startMic(); else toggleMute(); }
   else {
     const ch = k === 'SPACE' ? ' ' : k;
     if (typing === 'ROOM') { if (ch !== ' ' && roomText.length < 10) roomText += ch; }
@@ -711,6 +721,15 @@ function drawScreen() {
     g.fillStyle = '#ffffff'; g.font = '22px system-ui, sans-serif';
     g.fillText(`players here: ${remotes.size + 1}`, 30, 330);
   }
+  const micTxt = voice.micState === 'on' ? (voice.muted ? 'mic: MUTED (tap MIC)' : 'mic: on (tap MIC to mute)')
+    : voice.micState === 'blocked' ? 'mic: blocked - allow it in browser settings'
+    : voice.micState === 'asking' ? 'mic: asking permission...'
+    : voice.micState === 'unavailable' ? 'mic: not available (needs https)' : 'mic: off (turns on when you JOIN)';
+  g.fillStyle = voice.micState === 'on' && !voice.muted ? '#9be59b' : '#ffcf8a';
+  g.font = '20px system-ui, sans-serif';
+  g.textAlign = 'right';
+  g.fillText(micTxt, 610, 330);
+  g.textAlign = 'left';
   g.fillStyle = '#8a6cb8'; g.font = '18px system-ui, sans-serif';
   g.fillText('tap ROOM or NAME, type, then JOIN', 30, 378);
   screenTex.needsUpdate = true;
@@ -744,13 +763,16 @@ let sendTimer = 0;
 
 function newPeer(id) {
   const opts = { config: { iceServers: ICE_SERVERS }, debug: 0 };
-  return id ? new window.Peer(id, opts) : new window.Peer(opts);
+  const p = id ? new window.Peer(id, opts) : new window.Peer(opts);
+  p.on('call', (call) => onIncomingCall(p, call));
+  return p;
 }
 
 function netJoin(code) {
   if (!window.Peer) { setStatus('multiplayer failed to load'); return; }
   netLeave();
   net.room = code;
+  startMic();
   setStatus(`connecting to ${code}...`);
   tryHost();
 }
@@ -800,6 +822,7 @@ function migrate(oldPeer, room) {
   setTimeout(() => {
     if (net.room !== room || net.peer !== oldPeer) return;
     oldPeer.destroy();
+    closeAllCalls();
     for (const c of net.conns.values()) c.close();
     net.conns.clear();
     tryHost();
@@ -826,12 +849,14 @@ function netLeave() {
   net.room = null; net.peer = null; net.host = false; net.hostConn = null;
   for (const c of net.conns.values()) { try { c.close(); } catch (e) {} }
   net.conns.clear();
+  closeAllCalls();
   if (p) { try { p.destroy(); } catch (e) {} }
   for (const id of [...remotes.keys()]) removeRemote(id);
   setStatus('not connected');
 }
 
 function onMsg(m, from) {
+  if (m && (m.t === 'tag' || m.t === 'tagreq')) { onTagMsg(m, from); return; }
   if (!m || m.t !== 's' || typeof m.id !== 'string' || !Array.isArray(m.d) || m.d.length !== 29 || !m.d.every(Number.isFinite)) return;
   if (net.peer && m.id === net.peer.id) return;
   applyRemote(m);
@@ -890,7 +915,7 @@ function applyRemote(m) {
   if (!r) {
     r = {
       head: makeHead(), body: makeBody(), hands: [makeHand(true), makeHand(false)], arms: [makeArm(), makeArm()],
-      tag: makeTag(), d: null, fresh: true, last: 0
+      tag: makeTag(), d: null, fresh: true, last: 0, name: 'NOVA', talk: 0
     };
     scene.add(r.head, r.body, r.hands[0], r.hands[1]);
     scene.add(r.tag);
@@ -899,7 +924,7 @@ function applyRemote(m) {
   }
   r.d = m.d;
   r.last = performance.now();
-  setTag(r.tag, String(m.n || 'NOVA').slice(0, 12));
+  r.name = String(m.n || 'NOVA').slice(0, 12);
 }
 
 function removeRemote(id) {
@@ -907,7 +932,362 @@ function removeRemote(id) {
   if (!r) return;
   scene.remove(r.head, r.body, r.hands[0], r.hands[1], r.arms[0], r.arms[1], r.tag);
   remotes.delete(id);
+  closeCall(id);
+  voice.tries.delete(id);
   drawScreen();
+}
+
+// ---------- proximity voice chat (WebRTC audio, peer-to-peer mesh) ----------
+const voice = { mic: null, silent: null, muted: false, micState: 'off', calls: new Map(), tries: new Map() };
+
+function outStream() {
+  if (voice.mic) return voice.mic;
+  if (!voice.silent && actx) voice.silent = actx.createMediaStreamDestination().stream;
+  return voice.silent;
+}
+async function startMic() {
+  if (!actx) initAudio();
+  if (actx && actx.state !== 'running') actx.resume();
+  if (voice.mic || voice.micState === 'asking') return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { voice.micState = 'unavailable'; drawScreen(); return; }
+  voice.micState = 'asking'; drawScreen();
+  try {
+    voice.mic = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false
+    });
+    voice.micState = 'on';
+    applyMute();
+    // swap the mic into any calls that started with silence
+    const track = voice.mic.getAudioTracks()[0];
+    for (const v of voice.calls.values()) {
+      const pc = v.call.peerConnection;
+      if (!pc) continue;
+      for (const s of pc.getSenders()) if (!s.track || s.track.kind === 'audio') s.replaceTrack(track).catch(() => {});
+    }
+  } catch (e) {
+    voice.micState = 'blocked';
+  }
+  drawScreen();
+}
+function applyMute() {
+  if (voice.mic) voice.mic.getAudioTracks().forEach((t) => { t.enabled = !voice.muted; });
+}
+function toggleMute() {
+  voice.muted = !voice.muted;
+  applyMute();
+  drawScreen();
+}
+
+function onIncomingCall(p, call) {
+  if (net.peer !== p) { call.close(); return; }
+  const old = voice.calls.get(call.peer);
+  if (old && old.call !== call) closeCall(call.peer);
+  call.answer(outStream());
+  setupCall(call);
+}
+function callPeer(id) {
+  if (!net.peer || !net.peer.open || voice.calls.has(id) || !actx) return;
+  if (!(net.peer.id < id)) return;               // only one side starts the call
+  const last = voice.tries.get(id) || 0;
+  if (performance.now() - last < 5000) return;    // retry at most every 5s
+  voice.tries.set(id, performance.now());
+  const call = net.peer.call(id, outStream());
+  if (call) setupCall(call);
+}
+function setupCall(call) {
+  const v = { call, audioEl: null, src: null, panner: null, analyser: null, buf: null };
+  voice.calls.set(call.peer, v);
+  call.on('stream', (rs) => {
+    if (!actx || v.src) return;
+    // Chrome needs the remote stream attached to a (muted) element before Web Audio can play it
+    v.audioEl = new Audio();
+    v.audioEl.muted = true;
+    v.audioEl.srcObject = rs;
+    v.audioEl.play().catch(() => {});
+    v.src = actx.createMediaStreamSource(rs);
+    v.panner = actx.createPanner();
+    v.panner.panningModel = 'HRTF';
+    v.panner.distanceModel = 'linear';
+    v.panner.refDistance = 1.5;   // full volume up close
+    v.panner.maxDistance = 20;    // silent past 20 m
+    v.panner.rolloffFactor = 1;
+    v.analyser = actx.createAnalyser();
+    v.analyser.fftSize = 256;
+    v.buf = new Uint8Array(v.analyser.fftSize);
+    v.src.connect(v.analyser);
+    v.src.connect(v.panner).connect(actx.destination);
+  });
+  const done = () => { if (voice.calls.get(call.peer) === v) closeCall(call.peer); };
+  call.on('close', done);
+  call.on('error', done);
+}
+function closeCall(id) {
+  const v = voice.calls.get(id);
+  if (!v) return;
+  voice.calls.delete(id);
+  try { v.call.close(); } catch (e) {}
+  try { if (v.src) v.src.disconnect(); if (v.panner) v.panner.disconnect(); } catch (e) {}
+  if (v.audioEl) v.audioEl.srcObject = null;
+}
+function closeAllCalls() { for (const id of [...voice.calls.keys()]) closeCall(id); voice.tries.clear(); }
+
+function setAP(param, val, t) { if (param) param.setTargetAtTime(val, t, 0.03); }
+const _lf = new V(), _lu = new V();
+function updateVoice() {
+  if (!actx) return;
+  const t = actx.currentTime, L = actx.listener;
+  _lf.set(0, 0, -1).applyQuaternion(headQ); _lu.set(0, 1, 0).applyQuaternion(headQ);
+  if (L.positionX) {
+    setAP(L.positionX, headW.x, t); setAP(L.positionY, headW.y, t); setAP(L.positionZ, headW.z, t);
+    setAP(L.forwardX, _lf.x, t); setAP(L.forwardY, _lf.y, t); setAP(L.forwardZ, _lf.z, t);
+    setAP(L.upX, _lu.x, t); setAP(L.upY, _lu.y, t); setAP(L.upZ, _lu.z, t);
+  } else {
+    L.setPosition(headW.x, headW.y, headW.z);
+    L.setOrientation(_lf.x, _lf.y, _lf.z, _lu.x, _lu.y, _lu.z);
+  }
+  for (const [id, r] of remotes) {
+    callPeer(id);
+    const v = voice.calls.get(id);
+    let talking = false;
+    if (v && v.panner) {
+      const p = r.head.position, pn = v.panner;
+      if (pn.positionX) { setAP(pn.positionX, p.x, t); setAP(pn.positionY, p.y, t); setAP(pn.positionZ, p.z, t); }
+      else pn.setPosition(p.x, p.y, p.z);
+      v.analyser.getByteTimeDomainData(v.buf);
+      let sum = 0;
+      for (let i = 0; i < v.buf.length; i++) { const s = (v.buf[i] - 128) / 128; sum += s * s; }
+      talking = Math.sqrt(sum / v.buf.length) > 0.02;
+    }
+    r.talk = talking ? 0.3 : Math.max(0, (r.talk || 0) - 1 / 60);
+    setTag(r.tag, (r.talk > 0 ? '🔊 ' : '') + r.name);
+  }
+}
+
+// ---------- TAG game mode ----------
+// A portal to the left of spawn takes you to the tag arena and joins room "<code>_type1".
+// Classic tag (not infection): exactly one player is IT. IT is bright purple. Touch someone to make them IT.
+const TAG_SUFFIX = '_type1';
+const IT_COLOR = 0xb24dff;
+const ARENA = new V(0, 0, -320);
+const LOBBY_ARRIVE = new V(-13, 0, -2);
+const ARENA_ARRIVE = new V(0, 0, 9);
+const tag = { it: null, prevIt: null, changedAt: 0, lastBroadcast: 0, prevRoom: null, myTint: false, reqAt: 0 };
+let portalCooldown = 0;
+const tagActive = () => !!(net.room && net.room.endsWith(TAG_SUFFIX));
+const myId = () => (net.peer ? net.peer.id : null);
+
+// portals
+const portals = [];
+const portalMat = (hue) => new THREE.ShaderMaterial({
+  transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false,
+  uniforms: { uTime: { value: 0 }, uHue: { value: hue } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `uniform float uTime; uniform float uHue; varying vec2 vUv;
+    vec3 hsv(float h, float s, float v){ vec3 k = clamp(abs(mod(h*6.0+vec3(0,4,2),6.0)-3.0)-1.0,0.0,1.0); return v*mix(vec3(1.0),k,s); }
+    void main(){ vec2 p = vUv - 0.5; float r = length(p) * 2.0; float a = atan(p.y, p.x);
+      float sw = sin(a * 3.0 + r * 10.0 - uTime * 3.0) * 0.5 + 0.5;
+      vec3 c = hsv(uHue + sw * 0.08, 0.7, 0.6 + sw * 0.4);
+      gl_FragColor = vec4(c, (1.0 - smoothstep(0.85, 1.0, r)) * (0.55 + 0.4 * r)); }`
+});
+function labelPlane(text, w, h, color = '#ffffff') {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = Math.round(512 * h / w);
+  const g = cv.getContext('2d');
+  g.fillStyle = color; g.font = `bold ${Math.round(cv.height * 0.7)}px system-ui, sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = '#d9a8ff'; g.shadowBlur = 20;
+  g.fillText(text, 256, cv.height / 2 + 4);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, side: THREE.DoubleSide }));
+}
+function makePortal(pos, rotY, label, hue, onEnter) {
+  const g = new THREE.Group();
+  g.position.copy(pos); g.position.y = 1.3; g.rotation.y = rotY;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.09, 12, 48), new THREE.MeshBasicMaterial({ color: 0xe0b3ff, fog: false }));
+  g.add(ring);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(1.05, 48), portalMat(hue));
+  g.add(disc);
+  const lbl = labelPlane(label, 1.6, 0.5);
+  lbl.position.y = 1.55;
+  g.add(lbl);
+  scene.add(g);
+  g.updateMatrixWorld(true);
+  portals.push({ g, disc, onEnter });
+}
+makePortal(new V(-16, 0, -2), Math.PI / 2, 'TAG', 0.78, enterTag);          // lobby -> arena (faces spawn)
+makePortal(ARENA.clone().add(new V(0, 0, 14)), Math.PI, 'LOBBY', 0.55, exitTag); // arena -> lobby
+
+// arena: same grassy field + things to climb
+const arenaGrass = new THREE.InstancedMesh(bladeGeo, grassMat, GRASS_N);
+arenaGrass.instanceMatrix.array.set(grass.instanceMatrix.array);
+arenaGrass.instanceColor = grass.instanceColor;
+arenaGrass.position.copy(ARENA);
+scene.add(arenaGrass);
+const rockMats = [0x6b5a8e, 0x58497a, 0x7c6aa0].map((c) => new THREE.MeshLambertMaterial({ color: c }));
+[
+  [6, 0.5, 0, 3, 1, 3], [-7, 1, -4, 2, 2, 2], [0, 1.5, -6, 1, 3, 1], [-4, 0.4, 5, 4, 0.8, 2],
+  [9, 1.25, -7, 2.5, 2.5, 2.5], [-11, 0.75, 3, 1.5, 1.5, 4], [3, 2, -12, 1.2, 4, 1.2], [-3, 1, -11, 3, 2, 1],
+  [12, 0.6, 6, 2, 1.2, 2], [-14, 1.75, -8, 2, 3.5, 2]
+].forEach(([x, y, z, w, h, d], i) => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), rockMats[i % 3]);
+  m.position.set(ARENA.x + x, y, ARENA.z + z);
+  scene.add(m);
+  colliders.push({ min: new V(m.position.x - w / 2, y - h / 2, m.position.z - d / 2), max: new V(m.position.x + w / 2, y + h / 2, m.position.z + d / 2) });
+});
+// scoreboard in the arena
+const boardCv = document.createElement('canvas'); boardCv.width = 1024; boardCv.height = 256;
+const boardTex = new THREE.CanvasTexture(boardCv); boardTex.colorSpace = THREE.SRGBColorSpace;
+const board = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.5), new THREE.MeshBasicMaterial({ map: boardTex, fog: false }));
+board.position.set(ARENA.x, 5, ARENA.z - 16);
+scene.add(board);
+let boardText = null;
+function drawBoard() {
+  let t;
+  if (!tagActive()) t = 'TAG - connecting...';
+  else if (remotes.size < 1) t = 'waiting for players...';
+  else if (!tag.it) t = 'picking who is IT...';
+  else if (tag.it === myId()) t = 'YOU are IT!';
+  else t = `${(remotes.get(tag.it) || { name: '?' }).name} is IT!`;
+  if (t === boardText) return;
+  boardText = t;
+  const g = boardCv.getContext('2d');
+  g.fillStyle = '#1a0b33'; g.fillRect(0, 0, 1024, 256);
+  g.strokeStyle = '#b24dff'; g.lineWidth = 12; g.strokeRect(6, 6, 1012, 244);
+  g.fillStyle = tag.it === myId() ? '#d58bff' : '#ffffff';
+  g.font = 'bold 96px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(t, 512, 132);
+  boardTex.needsUpdate = true;
+}
+drawBoard();
+
+function teleportTo(p, flatYaw) {
+  rig.updateMatrixWorld(true);
+  const hw = toWorld(camera.position, new V());
+  rig.position.x += p.x - hw.x;
+  rig.position.z += p.z - hw.z;
+  vel.set(0, 0, 0);
+  vHist.length = 0;
+  hands.forEach((h) => { h.touching = false; });
+  if (flatMode) { rig.position.y = FLOOR; yaw = flatYaw; }
+  else rig.position.y += 1.2 - hw.y;
+  portalCooldown = 2;
+}
+function enterTag() {
+  const base = net.room ? net.room.replace(TAG_SUFFIX, '') : (roomText || 'PUBLIC');
+  tag.prevRoom = net.room && !tagActive() ? net.room : null;
+  teleportTo(ARENA.clone().add(ARENA_ARRIVE), 0);
+  if (net.room !== base + TAG_SUFFIX) { roomText = base; netJoin(base + TAG_SUFFIX); }
+  tagFx(false);
+}
+function exitTag() {
+  teleportTo(LOBBY_ARRIVE, -Math.PI / 2);
+  if (tagActive()) {
+    const back = tag.prevRoom;
+    tag.prevRoom = null;
+    if (back) { roomText = back; netJoin(back); } else netLeave();
+  }
+  tagFx(false);
+}
+function checkPortals(dt) {
+  portalCooldown = Math.max(0, portalCooldown - dt);
+  const t = performance.now() / 1000;
+  for (const p of portals) {
+    p.disc.material.uniforms.uTime.value = t;
+    if (portalCooldown > 0) continue;
+    const l = p.g.worldToLocal(headW.clone());
+    if (Math.abs(l.z) < 0.4 && Math.hypot(l.x, l.y) < 1.0) { p.onEnter(); break; }
+  }
+}
+
+// sounds / haptics
+function tagFx(gotTagged) {
+  if (actx) {
+    const t = actx.currentTime;
+    [0, 0.09].forEach((dly, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = gotTagged ? (i ? 330 : 520) : (i ? 880 : 660);
+      g.gain.setValueAtTime(0.0001, t + dly); g.gain.exponentialRampToValueAtTime(0.2, t + dly + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dly + 0.15);
+      o.connect(g).connect(actx.destination); o.start(t + dly); o.stop(t + dly + 0.17);
+    });
+  }
+  if (gotTagged) for (const h of hands) {
+    const ha = h.source && h.source.gamepad && h.source.gamepad.hapticActuators && h.source.gamepad.hapticActuators[0];
+    if (ha && ha.pulse) ha.pulse(1, 250);
+  }
+}
+
+// recolor
+function tintRoots(roots, color) {
+  for (const r of roots) if (r) r.traverse((o) => { if (o.material && o.material.userData && o.material.userData.skin) o.material.color.setHex(color); });
+}
+
+// host is the referee: picks IT, approves tags, tells everyone
+function setIt(id) {
+  if (tag.it === id) return;
+  tag.prevIt = tag.it; tag.it = id; tag.changedAt = performance.now();
+  if (net.host) broadcastTag();
+}
+function broadcastTag() {
+  tag.lastBroadcast = performance.now();
+  const m = { t: 'tag', it: tag.it, prev: tag.prevIt };
+  for (const c of net.conns.values()) if (c.open) c.send(m);
+}
+function onTagMsg(m, from) {
+  if (!tagActive()) return;
+  if (m.t === 'tag' && !net.host && from === net.hostConn) {
+    const was = tag.it;
+    tag.prevIt = typeof m.prev === 'string' ? m.prev : null;
+    tag.it = typeof m.it === 'string' ? m.it : null;
+    if (was !== tag.it) { tag.changedAt = performance.now(); if (tag.it === myId()) tagFx(true); }
+  } else if (m.t === 'tagreq' && net.host) {
+    hostTagRequest(m.by, m.target);
+  }
+}
+function hostTagRequest(by, target) {
+  const now = performance.now();
+  if (by !== tag.it || target === by) return;
+  if (target !== myId() && !remotes.has(target)) return;
+  if (now - tag.changedAt < 1200) return;                 // short grace after each tag
+  if (target === tag.prevIt && now - tag.changedAt < 3000) return; // no instant tag-backs
+  setIt(target);
+  if (target === myId()) tagFx(true);
+}
+const _hp = new V();
+function updateTag(dt, handList) {
+  const active = tagActive();
+  if (!active) { tag.it = null; tag.prevIt = null; }
+  else if (net.host && net.peer && net.peer.open) {
+    const ids = [myId(), ...remotes.keys()];
+    if (ids.length < 2) setIt(null);
+    else if (!tag.it || !ids.includes(tag.it)) setIt(ids[Math.floor(Math.random() * ids.length)]);
+    if (performance.now() - tag.lastBroadcast > 1000) broadcastTag();
+  }
+  // if I'm IT, my hands tag whoever they touch
+  if (active && tag.it && tag.it === myId() && performance.now() - tag.reqAt > 300) {
+    for (const h of handList) {
+      if (!h.source && !h.fake) continue;
+      h.grip.getWorldPosition(_hp);
+      for (const [id, r] of remotes) {
+        if (_hp.distanceTo(r.head.position) < 0.28 || _hp.distanceTo(r.body.position) < 0.32) {
+          tag.reqAt = performance.now();
+          if (net.host) hostTagRequest(myId(), id);
+          else if (net.hostConn && net.hostConn.open) net.hostConn.send({ t: 'tagreq', by: myId(), target: id });
+          break;
+        }
+      }
+    }
+  }
+  // colors
+  const meIt = active && tag.it === myId();
+  if (meIt !== tag.myTint) {
+    tag.myTint = meIt;
+    tintRoots([headG, body, ...[...hands, ...flatHands].flatMap((h) => [h.visual, h.arm])], meIt ? IT_COLOR : SKIN);
+  }
+  for (const [id, r] of remotes) {
+    const it = active && tag.it === id;
+    if (r.tint !== it) { r.tint = it; tintRoots([r.head, r.body, ...r.hands, ...r.arms], it ? IT_COLOR : SKIN); }
+  }
+  drawBoard();
 }
 
 const _tq = new THREE.Quaternion(), _tp = new V();
@@ -960,6 +1340,9 @@ function readCurls(handList) {
 
 function commonUpdate(dt, now, handList) {
   readCurls(handList);
+  updateVoice();
+  updateTag(dt, handList);
+  checkPortals(dt);
   animateKeys(dt);
   netTick(dt, handList);
   updateRemotes(dt);
@@ -1035,7 +1418,11 @@ addEventListener('mousemove', (e) => {
   yaw -= e.movementX * 0.0025;
   pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.0025, -1.45, 1.45);
 });
-addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'Space' && flatMode) { wantJump = true; e.preventDefault(); } });
+addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (e.code === 'Space' && flatMode) { wantJump = true; e.preventDefault(); }
+  if (e.code === 'KeyM' && flatMode && !e.repeat) { if (!voice.mic) startMic(); else toggleMute(); }
+});
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 // fists without VR: hold Q / E, or hold left / right mouse while aiming (mouse captured)
 let mouseL = false, mouseR = false;
