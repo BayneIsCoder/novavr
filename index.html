@@ -1175,7 +1175,9 @@ function makePortal(parent, pos, rotY, label, hue, onEnter) {
   g.add(lbl);
   parent.add(g);
   g.updateMatrixWorld(true);
-  portals.push({ g, disc, onEnter, map: Object.keys(mapGroups).find((k) => mapGroups[k] === parent) });
+  const portal = { g, disc, onEnter, map: Object.keys(mapGroups).find((k) => mapGroups[k] === parent), enabled: null };
+  portals.push(portal);
+  return portal;
 }
 makePortal(lobbyMap, new V(-16, 0, -2), Math.PI / 2, 'TAG', 0.78, enterTag);    // normal map -> tag map (faces spawn)
 makePortal(tagMap, new V(0, 0, 16), Math.PI, 'LOBBY', 0.55, exitTag);           // tag map -> normal map
@@ -1348,6 +1350,9 @@ function checkPortals(dt) {
   const t = performance.now() / 1000;
   for (const p of portals) {
     if (p.map !== currentMap) continue;
+    const on = !p.enabled || p.enabled();
+    p.g.visible = on;
+    if (!on) continue;
     p.disc.material.uniforms.uTime.value = t;
     if (portalCooldown > 0) continue;
     const l = p.g.worldToLocal(headW.clone());
@@ -1531,7 +1536,9 @@ function drawPunchBoard() {
 drawPunchBoard();
 
 makePortal(lobbyMap, new V(16, 0, -2), -Math.PI / 2, 'PUNCH', 0.98, enterPunch);   // normal map -> punch map (faces spawn)
-makePortal(punchMap, new V(0, 0, 5.2), Math.PI, 'LOBBY', 0.55, () => exitToLobby(PUNCH_LOBBY_ARRIVE, Math.PI / 2));
+const punchExit = makePortal(punchMap, new V(0, 0, 5.2), Math.PI, 'LOBBY', 0.55, () => exitToLobby(PUNCH_LOBBY_ARRIVE, Math.PI / 2));
+// the way out only exists during intermission (between rounds), not while a round is being played
+punchExit.enabled = () => !(punchActive() && P.phase === 'playing');
 
 function punchSpawn() {
   const a = Math.random() * Math.PI * 2, r = 1 + Math.random() * 2.5;
