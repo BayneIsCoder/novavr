@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nova · Privacy Policy</title>
+<meta name="description" content="Privacy policy for nova, a multiplayer VR game by VirtualWireVR.">
+<link rel="icon" href="/icon-192.png">
+<style>
+  :root { --paper: #ffffff; --ink: #111111; --muted: #555555; --accent: #7a3df0; --rule: #e6e6e6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #111111; --ink: #f2f2f2; --muted: #a8a8a8; --accent: #b58cff; --rule: #2a2a2a; }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 400 1.0625rem/1.65 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  main { max-width: 42rem; margin: 0 auto; padding: 3.5rem 1rem 4rem; }
+  .eyebrow { margin: 0 0 0.5rem; font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+  h1 { margin: 0 0 0.5rem; font-size: clamp(2rem, 7vw, 2.75rem); font-weight: 900; letter-spacing: -0.03em; line-height: 1.05; }
+  .updated { margin: 0 0 2rem; color: var(--muted); font-size: 0.9375rem; }
+  .summary { border-left: 4px solid var(--accent); padding: 0.25rem 0 0.25rem 1rem; margin: 0 0 2.5rem; }
+  .summary p { margin: 0; }
+  h2 { margin: 2.5rem 0 0.75rem; padding-top: 1.5rem; border-top: 1px solid var(--rule); font-size: 1.25rem; font-weight: 800; letter-spacing: -0.01em; line-height: 1.3; }
+  p, ul { margin: 0 0 1rem; }
+  ul { padding-left: 1.25rem; }
+  li { margin-bottom: 0.4rem; }
+  a { color: inherit; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  a:hover, a:focus-visible { color: var(--accent); }
+  strong { font-weight: 700; }
+  footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9375rem; }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">VirtualWireVR</p>
+  <h1>nova: Privacy Policy</h1>
+  <p class="updated">Last updated December 4, 2026</p>
+
+  <div class="summary">
+    <p><strong>In short:</strong> nova has no accounts, no ads and no tracking. Your microphone is only used for live voice chat with the players in your room, and your voice is never recorded or stored.</p>
+  </div>
+
+  <p>This policy explains what information nova (the game at <a href="https://novavr.vercel.app">novavr.vercel.app</a> and the Meta Quest app, package <strong>com.virtualwirevr.novavr</strong>) uses, and why. nova is made by VirtualWireVR (<a href="https://virtualwirevr.com">virtualwirevr.com</a>).</p>
+
+  <h2>Microphone and voice chat</h2>
+  <ul>
+    <li>nova asks for microphone access so you can talk to other players near you in your room. You can say no and still play. Voice chat just stays off.</li>
+    <li>Your voice is streamed live to the other players in your room and is <strong>never recorded, saved or stored</strong>, by us or by the game.</li>
+    <li>Voice is sent directly between players' devices (peer to peer) and is encrypted in transit. If a direct connection can't be made, it may pass through a relay server run by ExpressTURN (see below), still encrypted and not stored.</li>
+    <li>You can mute your microphone at any time by tapping MIC on the in-game computer (or pressing M when playing without VR). You can also withdraw microphone permission in your headset or browser settings.</li>
+  </ul>
+
+  <h2>What other players can see</h2>
+  <ul>
+    <li><strong>Your player name.</strong> You start with a random name such as "NOVA582", and you can change it on the in-game computer. Everyone in your room sees it above your head. Please don't use your real name or other personal details.</li>
+    <li><strong>What you do in the game:</strong> your head and hand positions, movement and actions, so other players can see you play.</li>
+    <li><strong>Your IP address.</strong> Because players connect directly to each other, the devices in your room can see each other's IP addresses. This is how peer-to-peer connections work. An IP address can reveal your approximate location (such as your city or internet provider).</li>
+  </ul>
+
+  <h2>What is saved on your device</h2>
+  <p>The game saves your player name on your device in the browser's local storage so you keep it next time. It is never sent to us. The game also keeps a cached copy of its own files so it loads faster.</p>
+
+  <h2>What we don't collect</h2>
+  <ul>
+    <li>No accounts, emails or passwords.</li>
+    <li>No analytics, ads, tracking or advertising IDs.</li>
+    <li>No recordings of voice, video or gameplay.</li>
+    <li>We don't sell or share any personal information, because we don't collect any.</li>
+  </ul>
+
+  <h2>Third-party services</h2>
+  <p>To run, nova relies on a few outside services. They receive basic technical information (such as your IP address and device or browser type) whenever your device connects to them:</p>
+  <ul>
+    <li><strong>PeerJS</strong> (<a href="https://peerjs.com">peerjs.com</a>): its free public server introduces players' devices to each other so they can connect.</li>
+    <li><strong>Google STUN servers</strong>: help your device find a direct route to other players. They only see connection information, never voice or game data.</li>
+    <li><strong>ExpressTURN</strong> (<a href="https://www.expressturn.com">expressturn.com</a>): its relay server carries encrypted voice and game data between players when a direct connection fails. Nothing is recorded or stored.</li>
+    <li><strong>Vercel</strong>: hosts the game's website.</li>
+    <li><strong>jsDelivr</strong>: delivers the game's code libraries.</li>
+    <li><strong>Meta Quest Browser and Meta Horizon OS</strong>: run the game on Quest headsets, under Meta's own privacy policy.</li>
+  </ul>
+
+  <h2>Children</h2>
+  <p>nova doesn't ask for or collect personal information from anyone, including children. Because voice chat lets you talk with people you don't know, parents should supervise younger players and can mute the microphone in the game or turn it off in the headset settings.</p>
+
+  <h2>Changes to this policy</h2>
+  <p>If we change how nova handles information, we'll update this page and the date at the top.</p>
+
+  <h2>Contact</h2>
+  <p>Questions about this policy or about player behavior? Reach us through <a href="https://virtualwirevr.com">virtualwirevr.com</a>.</p>
+
+  <footer><a href="https://novavr.vercel.app">Play nova</a></footer>
+</main>
+</body>
+</html>

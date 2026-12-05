@@ -913,6 +913,7 @@ function onMsg(m, from) {
   if (from === net.hostConn) net.lastHostMsg = performance.now();
   if (m && (m.t === 'tag' || m.t === 'tagreq')) { onTagMsg(m, from); return; }
   if (m && (m.t === 'pstate' || m.t === 'elim' || m.t === 'punch')) { onPunchMsg(m, from); return; }
+  if (m && (m.t === 'istate' || m.t === 'ireq')) { onInfMsg(m, from); return; }
   if (!m || m.t !== 's' || typeof m.id !== 'string' || !Array.isArray(m.d) || m.d.length !== 29 || !m.d.every(Number.isFinite)) return;
   if (net.peer && m.id === net.peer.id) return;
   applyRemote(m);
@@ -1145,6 +1146,14 @@ const tag = { it: null, prevIt: null, changedAt: 0, lastBroadcast: 0, prevRoom: 
 let portalCooldown = 0;
 const tagActive = () => !!(net.room && net.room.endsWith(TAG_SUFFIX));
 const myId = () => (net.peer ? net.peer.id : null);
+// INFECTION game mode ("_type3"): same arena as tag. One player starts infected; anyone they touch
+// becomes infected too. When everyone is infected, a new round starts with one random infected player.
+const INF_SUFFIX = '_type3';
+const INF_LOBBY_ARRIVE = new V(0, 0, 12);
+const infActive = () => !!(net.room && net.room.endsWith(INF_SUFFIX));
+const I = { infected: [], phase: 'waiting', round: 0, endAt: 0, lastBroadcast: 0, reqAt: 0, since: new Map() };
+let arenaMode = 'tag'; // which game the arena is being used for: 'tag' or 'infection'
+const isIt = (id) => !!id && ((tagActive() && tag.it === id) || (infActive() && I.infected.includes(id)));
 
 // portals
 const portals = [];
@@ -1162,7 +1171,9 @@ const portalMat = (hue) => new THREE.ShaderMaterial({
 function labelPlane(text, w, h, color = '#ffffff') {
   const cv = document.createElement('canvas'); cv.width = 512; cv.height = Math.round(512 * h / w);
   const g = cv.getContext('2d');
-  g.fillStyle = color; g.font = `bold ${Math.round(cv.height * 0.7)}px system-ui, sans-serif`;
+  let fs = Math.round(cv.height * 0.7);
+  do { g.font = `bold ${fs}px system-ui, sans-serif`; fs -= 4; } while (fs > 20 && g.measureText(text).width > 480);
+  g.fillStyle = color;
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = '#d9a8ff'; g.shadowBlur = 20;
   g.fillText(text, 256, cv.height / 2 + 4);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
@@ -1185,6 +1196,7 @@ function makePortal(parent, pos, rotY, label, hue, onEnter) {
   return portal;
 }
 makePortal(lobbyMap, new V(-16, 0, -2), Math.PI / 2, 'TAG', 0.78, enterTag);    // normal map -> tag map (faces spawn)
+makePortal(lobbyMap, new V(0, 0, 15), Math.PI, 'INFECTION', 0.33, enterInfection); // normal map -> arena for infection (behind spawn, faces spawn)
 makePortal(tagMap, new V(0, 0, 16), Math.PI, 'LOBBY', 0.55, exitTag);           // tag map -> normal map
 
 // ===== TAG MAP: a walled arena with teal grass, stone walls, rocks and glowing crystals =====
@@ -1280,7 +1292,16 @@ setMap('lobby');
 let boardText = null;
 function drawBoard() {
   let t;
-  if (!tagActive()) t = 'TAG - connecting...';
+  if (arenaMode === 'infection') {
+    const survivors = [myId(), ...remotes.keys()].filter((id) => id && !I.infected.includes(id)).length;
+    if (!infActive()) t = 'INFECTION - connecting...';
+    else if (remotes.size < 1) t = 'waiting for players...';
+    else if (I.phase === 'ending') t = 'everyone is infected!';
+    else if (!I.infected.length) t = 'picking who is infected...';
+    else if (I.infected.includes(myId())) t = 'YOU are infected!';
+    else t = `${survivors} left - run!`;
+  }
+  else if (!tagActive()) t = 'TAG - connecting...';
   else if (remotes.size < 1) t = 'waiting for players...';
   else if (!tag.it) t = 'picking who is IT...';
   else if (tag.it === myId()) t = 'YOU are IT!';
@@ -1290,8 +1311,10 @@ function drawBoard() {
   const g = boardCv.getContext('2d');
   g.fillStyle = '#1a0b33'; g.fillRect(0, 0, 1024, 256);
   g.strokeStyle = '#b24dff'; g.lineWidth = 12; g.strokeRect(6, 6, 1012, 244);
-  g.fillStyle = tag.it === myId() ? '#d58bff' : '#ffffff';
-  g.font = 'bold 96px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = isIt(myId()) ? '#d58bff' : '#ffffff';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  let size = 96;
+  do { g.font = `bold ${size}px system-ui, sans-serif`; size -= 4; } while (size > 40 && g.measureText(t).width > 960);
   g.fillText(t, 512, 132);
   boardTex.needsUpdate = true;
 }
@@ -1335,13 +1358,28 @@ function enterTag() {
   tag.prevRoom = net.room && !/_type\d$/.test(net.room) ? net.room : null;
   setMap('tag');
   teleportTo(ARENA_ARRIVE, 0);
+  arenaMode = 'tag'; boardText = null;
   if (net.room !== base + TAG_SUFFIX) { roomText = base; netJoin(base + TAG_SUFFIX); }
   tagFx(false);
 }
-function exitTag() { exitToLobby(LOBBY_ARRIVE, -Math.PI / 2); }
+function enterInfection() {
+  const base = net.room ? net.room.replace(/_type\d$/, '') : (roomText || 'PUBLIC');
+  tag.prevRoom = net.room && !/_type\d$/.test(net.room) ? net.room : null;
+  setMap('tag');
+  teleportTo(ARENA_ARRIVE, 0);
+  arenaMode = 'infection'; boardText = null;
+  resetInfection();
+  if (net.room !== base + INF_SUFFIX) { roomText = base; netJoin(base + INF_SUFFIX); }
+  tagFx(false);
+}
+function exitTag() {
+  if (arenaMode === 'infection') exitToLobby(INF_LOBBY_ARRIVE, 0);
+  else exitToLobby(LOBBY_ARRIVE, -Math.PI / 2);
+}
 function exitToLobby(arrive, flatYaw) {
   setMap('lobby');
   resetPunch();
+  resetInfection();
   teleportTo(arrive, flatYaw);
   if (net.room && /_type\d$/.test(net.room)) {
     const back = tag.prevRoom;
@@ -1445,17 +1483,98 @@ function updateTag(dt, handList) {
       }
     }
   }
-  // colors
-  const meIt = active && tag.it === myId();
+  // colors (IT in tag, or infected in infection)
+  const meIt = isIt(myId());
   if (meIt !== tag.myTint) {
     tag.myTint = meIt;
     tintRoots([headG, body, ...[...hands, ...flatHands].flatMap((h) => [h.visual, h.arm])], meIt ? IT_COLOR : SKIN);
   }
   for (const [id, r] of remotes) {
-    const it = active && tag.it === id;
+    const it = isIt(id);
     if (r.tint !== it) { r.tint = it; tintRoots([r.head, r.body, ...r.hands, ...r.arms], it ? IT_COLOR : SKIN); }
   }
   drawBoard();
+}
+
+// ---------- INFECTION game mode ("_type3") ----------
+// host is the referee: picks the first infected player, approves infections, starts new rounds
+function resetInfection() {
+  I.infected = []; I.phase = 'waiting'; I.round = 0; I.endAt = 0; I.since.clear();
+}
+function infBroadcast() {
+  I.lastBroadcast = performance.now();
+  const m = { t: 'istate', infected: I.infected, phase: I.phase, round: I.round, left: Math.max(0, I.endAt - performance.now()) };
+  for (const c of net.conns.values()) if (c.open) c.send(m);
+}
+function infStartRound(ids) {
+  I.round++; I.phase = 'playing'; I.endAt = 0; I.since.clear();
+  const first = ids[Math.floor(Math.random() * ids.length)];
+  I.infected = [first]; I.since.set(first, performance.now());
+  infBroadcast();
+  infNewRoundLocal();
+}
+function infNewRoundLocal() {
+  if (currentMap === 'tag') beep([392, 523, 659], 'triangle');
+  if (I.infected.includes(myId())) tagFx(true);
+}
+function onInfMsg(m, from) {
+  if (!infActive()) return;
+  if (m.t === 'istate' && !net.host && from === net.hostConn) {
+    const wasMe = I.infected.includes(myId()), wasPhase = I.phase;
+    const round = Number(m.round) || 0;
+    I.infected = Array.isArray(m.infected) ? m.infected.filter((x) => typeof x === 'string') : [];
+    I.phase = ['waiting', 'playing', 'ending'].includes(m.phase) ? m.phase : 'waiting';
+    I.endAt = performance.now() + Math.min(5000, Math.max(0, Number(m.left) || 0));
+    if (round !== I.round) { I.round = round; infNewRoundLocal(); }
+    else if (!wasMe && I.infected.includes(myId())) tagFx(true);
+    if (I.phase === 'ending' && wasPhase !== 'ending') beep([659, 523, 392], 'triangle', 0.12);
+  } else if (m.t === 'ireq' && net.host) {
+    if (m.by === from.peer) hostInfect(m.by, m.target);
+  }
+}
+function hostInfect(by, target) {
+  const now = performance.now();
+  if (I.phase !== 'playing' || !I.infected.includes(by) || I.infected.includes(target)) return;
+  if (target !== myId() && !remotes.has(target)) return;
+  if (now - (I.since.get(by) || 0) < 1000) return; // just got infected: short grace before you can spread it
+  I.infected.push(target); I.since.set(target, now);
+  infBroadcast();
+  if (target === myId()) tagFx(true);
+}
+function updateInfection(dt, handList) {
+  const active = infActive(), now = performance.now(), me = myId();
+  if (!active) { if (I.infected.length || I.phase !== 'waiting') resetInfection(); return; }
+  // referee
+  if (net.host && net.peer && net.peer.open) {
+    const ids = [me, ...remotes.keys()];
+    let changed = false;
+    const before = I.infected.length;
+    I.infected = I.infected.filter((id) => ids.includes(id)); // people who left
+    if (I.infected.length !== before) changed = true;
+    if (ids.length < 2) { if (I.phase !== 'waiting') { I.phase = 'waiting'; I.infected = []; changed = true; } }
+    else if (I.phase === 'waiting') infStartRound(ids);
+    else if (I.phase === 'playing') {
+      if (!I.infected.length) { const id = ids[Math.floor(Math.random() * ids.length)]; I.infected = [id]; I.since.set(id, now); changed = true; }
+      else if (ids.every((id) => I.infected.includes(id))) { I.phase = 'ending'; I.endAt = now + 4000; changed = true; beep([659, 523, 392], 'triangle', 0.12); }
+    } else if (I.phase === 'ending' && now >= I.endAt) infStartRound(ids);
+    if (changed || now - I.lastBroadcast > 1000) infBroadcast();
+  }
+  // if I'm infected, my hands infect whoever they touch
+  if (I.phase === 'playing' && I.infected.includes(me) && now - I.reqAt > 300) {
+    for (const h of handList) {
+      if (!h.source && !h.fake) continue;
+      h.grip.getWorldPosition(_hp);
+      for (const [id, r] of remotes) {
+        if (I.infected.includes(id)) continue;
+        if (_hp.distanceTo(r.head.position) < 0.28 || _hp.distanceTo(r.body.position) < 0.32) {
+          I.reqAt = now;
+          if (net.host) hostInfect(me, id);
+          else if (net.hostConn && net.hostConn.open) net.hostConn.send({ t: 'ireq', by: me, target: id });
+          break;
+        }
+      }
+    }
+  }
 }
 
 // ---------- PUNCH game mode ("_type2") ----------
@@ -1779,6 +1898,7 @@ function readCurls(handList) {
 function commonUpdate(dt, now, handList) {
   readCurls(handList);
   updateVoice();
+  updateInfection(dt, handList);
   updateTag(dt, handList);
   updatePunch(dt, handList);
   checkPortals(dt);
