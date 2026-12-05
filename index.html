@@ -24,7 +24,8 @@
   #stick { display: none; position: absolute; left: 30px; bottom: 30px; width: 130px; height: 130px; border-radius: 50%; border: 2px solid rgba(255,255,255,.6); background: rgba(255,255,255,.1); }
   #knob { position: absolute; left: 40px; top: 40px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.6); }
   #jump { display: none; position: absolute; right: 30px; bottom: 40px; width: 90px; height: 90px; border-radius: 50%; border: 2px solid rgba(255,255,255,.7); background: rgba(255,255,255,.15); color: #fff; font-size: 16px; pointer-events: auto; }
-  body.touch #stick, body.touch #jump { display: block; }
+  #fist { display: none; position: absolute; right: 140px; bottom: 30px; width: 76px; height: 76px; border-radius: 50%; border: 2px solid rgba(255,255,255,.7); background: rgba(255,255,255,.15); color: #fff; font-size: 14px; pointer-events: auto; }
+  body.touch #stick, body.touch #jump, body.touch #fist { display: block; }
   body.touch #help, body.touch #cross { display: none; }
 </style>
 <script type="importmap">
@@ -42,9 +43,10 @@
 <div id="hud">
   <button id="exit">EXIT</button>
   <div id="cross"></div>
-  <div id="help">click to look around · WASD move · SPACE jump · click keys on the computer to type · ESC free mouse</div>
+  <div id="help">click to look around · WASD move · SPACE jump · Q / E or hold mouse buttons to make fists · click keys on the computer to type · ESC free mouse</div>
   <div id="stick"><div id="knob"></div></div>
   <button id="jump">JUMP</button>
+  <button id="fist">FIST</button>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -323,16 +325,42 @@ function blockPart(w, h, d, r, x, y, z) {
   m.position.set(x, y, z);
   return m;
 }
+function makeFinger(x) {
+  const base = new THREE.Group();          // knuckle joint
+  base.position.set(x, 0, -0.033);
+  base.add(blockPart(0.03, 0.026, 0.04, 0.011, 0, 0, -0.019));
+  const mid = new THREE.Group();           // middle joint
+  mid.position.set(0, 0, -0.036);
+  mid.add(blockPart(0.03, 0.026, 0.038, 0.011, 0, 0, -0.018));
+  base.add(mid);
+  return { base, mid };
+}
 function makeHand(isLeft) {
   const h = new THREE.Group();
   // palm (fingers point forward along -Z, palm faces down)
   h.add(blockPart(0.072, 0.03, 0.07, 0.012, 0, 0, 0));
-  // two fingers side by side
-  h.add(blockPart(0.03, 0.026, 0.07, 0.012, -0.018, 0, -0.068));
-  h.add(blockPart(0.03, 0.026, 0.07, 0.012, 0.018, 0, -0.068));
+  const side = isLeft ? 1 : -1;            // which side the thumb is on
+  // two fingers: "index" is the one next to the thumb
+  const index = makeFinger(side * 0.018), outer = makeFinger(-side * 0.018);
+  h.add(index.base, outer.base);
   // thumb sticking out the inner side
-  const side = isLeft ? 1 : -1;
-  h.add(blockPart(0.045, 0.024, 0.028, 0.01, side * 0.052, 0, -0.008));
+  const thumb = new THREE.Group();
+  thumb.position.set(side * 0.034, 0, -0.008);
+  thumb.add(blockPart(0.045, 0.024, 0.028, 0.01, side * 0.018, 0, 0));
+  h.add(thumb);
+  const cur = [0, 0, 0];
+  h.userData.curl = cur;
+  // curl values 0 (open) .. 1 (closed): [index, outer finger, thumb]
+  h.userData.setCurl = (a, b, t) => {
+    cur[0] = a; cur[1] = b; cur[2] = t;
+    index.base.rotation.x = -1.35 * a; index.mid.rotation.x = -1.6 * a;
+    outer.base.rotation.x = -1.35 * b; outer.mid.rotation.x = -1.6 * b;
+    thumb.rotation.set(0, side * 0.7 * t, -side * 1.1 * t);
+  };
+  // smoothly move toward target curl
+  h.userData.curlToward = (tgt, k) => {
+    h.userData.setCurl(cur[0] + (tgt[0] - cur[0]) * k, cur[1] + (tgt[1] - cur[1]) * k, cur[2] + (tgt[2] - cur[2]) * k);
+  };
   return h;
 }
 
@@ -352,7 +380,7 @@ for (let i = 0; i < 2; i++) {
   rig.add(grip);
   const h = {
     grip, source: null, handed: 'right', visual: null, arm: makeArm(),
-    touching: false, anchor: new V(), normal: new V(0, 1, 0), world: new V(), prevWorld: new V(), lastTap: 0
+    curl: [0, 0, 0], touching: false, anchor: new V(), normal: new V(0, 1, 0), world: new V(), prevWorld: new V(), lastTap: 0
   };
   grip.addEventListener('connected', (e) => {
     h.source = e.data;
@@ -804,13 +832,13 @@ function netLeave() {
 }
 
 function onMsg(m, from) {
-  if (!m || m.t !== 's' || typeof m.id !== 'string' || !Array.isArray(m.d) || m.d.length !== 26 || !m.d.every(Number.isFinite)) return;
+  if (!m || m.t !== 's' || typeof m.id !== 'string' || !Array.isArray(m.d) || m.d.length !== 29 || !m.d.every(Number.isFinite)) return;
   if (net.peer && m.id === net.peer.id) return;
   applyRemote(m);
   if (net.host) for (const c of net.conns.values()) if (c !== from && c.open) c.send(m);
 }
 
-// pack my pose: head pos(3) quat(4) | left: on(1) pos(3) quat(4) | right: on(1) pos(3) quat(4) | spare(1)
+// pack my pose: head pos(3) quat(4) | left: on(1) pos(3) quat(4) | right: on(1) pos(3) quat(4) | left curls(3) | right curls(3)
 const _p = new V(), _q = new THREE.Quaternion();
 function myState(handList) {
   const d = [];
@@ -822,8 +850,12 @@ function myState(handList) {
     h.grip.getWorldPosition(_p); h.grip.getWorldQuaternion(_q);
     d.push(1, r3(_p.x), r3(_p.y), r3(_p.z), r3(_q.x), r3(_q.y), r3(_q.z), r3(_q.w));
   }
-  d.push(0, 0, 0);
-  return d.slice(0, 26);
+  for (const side of ['left', 'right']) {
+    const h = handList.find((x) => x.handed === side && (x.source || x.fake));
+    const c = h && h.visual ? h.visual.userData.curl : [0, 0, 0];
+    d.push(Math.round(c[0] * 100) / 100, Math.round(c[1] * 100) / 100, Math.round(c[2] * 100) / 100);
+  }
+  return d;
 }
 
 function netTick(dt, handList) {
@@ -900,6 +932,8 @@ function updateRemotes(dt) {
       r.hands[s].visible = on;
       if (!on) { r.arms[s].visible = false; return; }
       lerpObj(r.hands[s], i + 1);
+      const ci = 23 + s * 3;
+      r.hands[s].userData.curlToward([d[ci], d[ci + 1], d[ci + 2]], k);
       poseArm(r.arms[s], r.body, r.hands[s], s === 0 ? -1 : 1);
     });
   }
@@ -907,7 +941,25 @@ function updateRemotes(dt) {
 
 drawScreen();
 
+function readCurls(handList) {
+  for (const h of handList) {
+    if (h.fake) {
+      const on = h.handed === 'left' ? fistL : fistR;
+      h.curl[0] = h.curl[1] = h.curl[2] = on ? 1 : 0;
+    } else if (h.source && h.source.gamepad) {
+      const b = h.source.gamepad.buttons;
+      const val = (i) => (b[i] ? Math.max(b[i].value, b[i].pressed ? 1 : 0) : 0);
+      h.curl[0] = val(0);                                   // trigger -> index finger
+      h.curl[1] = val(1);                                   // grip -> outer finger
+      const thumbDown = [3, 4, 5].some((i) => b[i] && (b[i].touched || b[i].pressed));
+      h.curl[2] = thumbDown ? 1 : 0;                        // thumb on stick / A B X Y -> thumb
+    }
+    if (h.visual) h.visual.userData.curlToward(h.curl, 0.35);
+  }
+}
+
 function commonUpdate(dt, now, handList) {
+  readCurls(handList);
   animateKeys(dt);
   netTick(dt, handList);
   updateRemotes(dt);
@@ -921,6 +973,7 @@ function commonUpdate(dt, now, handList) {
 let flatMode = false;
 let yaw = 0, pitch = 0, walkPhase = 0;
 const keys = {};
+let fistL = false, fistR = false, fistTouch = false;
 const stickVec = { x: 0, y: 0 };
 let wantJump = false;
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -932,7 +985,7 @@ const flatHands = ['left', 'right'].map((handed) => {
   const visual = makeHand(handed === 'left');
   grip.add(visual);
   grip.visible = false;
-  return { grip, handed, fake: true, visual, arm: makeArm() };
+  return { grip, handed, fake: true, visual, arm: makeArm(), curl: [0, 0, 0] };
 });
 
 function enterFlat() {
@@ -984,6 +1037,19 @@ addEventListener('mousemove', (e) => {
 });
 addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'Space' && flatMode) { wantJump = true; e.preventDefault(); } });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
+// fists without VR: hold Q / E, or hold left / right mouse while aiming (mouse captured)
+let mouseL = false, mouseR = false;
+addEventListener('mousedown', (e) => {
+  if (!flatMode || document.pointerLockElement !== renderer.domElement) return;
+  if (e.button === 0) mouseL = true;
+  if (e.button === 2) mouseR = true;
+});
+addEventListener('mouseup', (e) => { if (e.button === 0) mouseL = false; if (e.button === 2) mouseR = false; });
+addEventListener('contextmenu', (e) => { if (flatMode) e.preventDefault(); });
+function updateFists() {
+  fistL = !!keys.KeyQ || mouseL || fistTouch;
+  fistR = !!keys.KeyE || mouseR || fistTouch;
+}
 
 // touch: joystick on the left, drag anywhere else to look, jump button
 const stick = document.getElementById('stick'), knob = document.getElementById('knob');
@@ -1029,8 +1095,13 @@ const endTouch = (e) => {
 renderer.domElement.addEventListener('touchend', endTouch);
 renderer.domElement.addEventListener('touchcancel', endTouch);
 document.getElementById('jump').addEventListener('touchstart', (e) => { wantJump = true; e.preventDefault(); }, { passive: false });
+const fistBtn = document.getElementById('fist');
+fistBtn.addEventListener('touchstart', (e) => { fistTouch = true; e.preventDefault(); }, { passive: false });
+fistBtn.addEventListener('touchend', () => { fistTouch = false; });
+fistBtn.addEventListener('touchcancel', () => { fistTouch = false; });
 
 function flatUpdate(dt) {
+  updateFists();
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
 
   // input direction
