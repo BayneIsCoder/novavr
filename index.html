@@ -43,7 +43,7 @@
 <div id="hud">
   <button id="exit">EXIT</button>
   <div id="cross"></div>
-  <div id="help">click to look around · WASD move · SPACE jump · Q / E or hold mouse buttons to make fists · M mute · click keys on the computer to type · ESC free mouse</div>
+  <div id="help">click to look around · WASD move · SPACE jump · Q / E or mouse buttons = fist / punch · M mute · click keys on the computer to type · ESC free mouse</div>
   <div id="stick"><div id="knob"></div></div>
   <button id="jump">JUMP</button>
   <button id="fist">FIST</button>
@@ -400,6 +400,7 @@ for (let i = 0; i < 2; i++) {
     h.visual = makeHand(h.handed === 'left');
     grip.add(h.visual);
     tag.myTint = null; // recolor the new hand if needed
+    P.myLook = null;
   });
   grip.addEventListener('disconnected', () => { h.source = null; h.touching = false; h.arm.visible = false; });
   hands.push(h);
@@ -445,7 +446,7 @@ const colliders = []; // { min: V, max: V, onTap?: (point, normal, hand) => void
 colliders.push({ min: new V(-1.35, -0.05, -3.13), max: new V(1.35, 2.85, -2.99) });
 const FACE_N = [new V(-1, 0, 0), new V(1, 0, 0), new V(0, -1, 0), new V(0, 1, 0), new V(0, 0, -1), new V(0, 0, 1)];
 function findContact(p) {
-  if (p.y < HAND_R) return { anchor: new V(p.x, HAND_R, p.z), normal: FACE_N[3], col: null };
+  if (mapHasGround() && p.y < HAND_R) return { anchor: new V(p.x, HAND_R, p.z), normal: FACE_N[3], col: null };
   for (const c of colliders) {
     const lo = [c.min.x - HAND_R, c.min.y - HAND_R, c.min.z - HAND_R];
     const hi = [c.max.x + HAND_R, c.max.y + HAND_R, c.max.z + HAND_R];
@@ -470,7 +471,7 @@ function headCollide(useGround) {
   toWorld(camera.position, _hc);
   for (let iter = 0; iter < 3; iter++) {
     let hit = false;
-    if (useGround && _hc.y < HEAD_COL_R) {
+    if (useGround && mapHasGround() && _hc.y < HEAD_COL_R) {
       const push = HEAD_COL_R - _hc.y;
       rig.position.y += push; _hc.y += push;
       if (vel.y < 0) vel.y = 0;
@@ -506,7 +507,7 @@ function physics(dt, now) {
   let n = 0, newContact = false;
 
   for (const h of hands) {
-    if (!h.source) { h.touching = false; continue; }
+    if (!h.source || performance.now() < stunUntil) { h.touching = false; continue; }
     tmpV.copy(CONTACT_PT).applyQuaternion(h.grip.quaternion).add(h.grip.position);
     toWorld(tmpV, h.world);
 
@@ -906,6 +907,7 @@ function netLeave() {
 function onMsg(m, from) {
   if (from === net.hostConn) net.lastHostMsg = performance.now();
   if (m && (m.t === 'tag' || m.t === 'tagreq')) { onTagMsg(m, from); return; }
+  if (m && (m.t === 'pstate' || m.t === 'elim' || m.t === 'punch')) { onPunchMsg(m, from); return; }
   if (!m || m.t !== 's' || typeof m.id !== 'string' || !Array.isArray(m.d) || m.d.length !== 29 || !m.d.every(Number.isFinite)) return;
   if (net.peer && m.id === net.peer.id) return;
   applyRemote(m);
@@ -1132,6 +1134,8 @@ const tagMap = new THREE.Group();
 tagMap.visible = false;
 scene.add(tagMap);
 const mapColliders = { lobby: [...colliders], tag: [] };
+const mapGroups = { lobby: lobbyMap, tag: tagMap };
+const mapHasGround = () => currentMap !== 'punch'; // the punch map floats over nothing
 const tag = { it: null, prevIt: null, changedAt: 0, lastBroadcast: 0, prevRoom: null, myTint: false, reqAt: 0 };
 let portalCooldown = 0;
 const tagActive = () => !!(net.room && net.room.endsWith(TAG_SUFFIX));
@@ -1171,7 +1175,7 @@ function makePortal(parent, pos, rotY, label, hue, onEnter) {
   g.add(lbl);
   parent.add(g);
   g.updateMatrixWorld(true);
-  portals.push({ g, disc, onEnter, map: parent === lobbyMap ? 'lobby' : 'tag' });
+  portals.push({ g, disc, onEnter, map: Object.keys(mapGroups).find((k) => mapGroups[k] === parent) });
 }
 makePortal(lobbyMap, new V(-16, 0, -2), Math.PI / 2, 'TAG', 0.78, enterTag);    // normal map -> tag map (faces spawn)
 makePortal(tagMap, new V(0, 0, 16), Math.PI, 'LOBBY', 0.55, exitTag);           // tag map -> normal map
@@ -1260,8 +1264,7 @@ tagMap.add(board);
 let currentMap = 'lobby';
 function setMap(name) {
   currentMap = name;
-  lobbyMap.visible = name === 'lobby';
-  tagMap.visible = name === 'tag';
+  for (const k in mapGroups) mapGroups[k].visible = k === name;
   colliders.length = 0;
   colliders.push(...mapColliders[name]);
   hands.forEach((h) => { h.touching = false; });
@@ -1288,7 +1291,7 @@ function drawBoard() {
 drawBoard();
 
 // respawning always keeps you in the map you're in
-function spawnPoint() { return currentMap === 'tag' ? ARENA_ARRIVE : new V(0, 0, 0); }
+function spawnPoint() { return currentMap === 'tag' ? ARENA_ARRIVE : currentMap === 'punch' ? punchSpawn() : new V(0, 0, 0); }
 function respawn() {
   const sp = spawnPoint();
   rig.position.set(sp.x, FLOOR, sp.z);
@@ -1321,17 +1324,19 @@ function teleportTo(p, flatYaw) {
   portalCooldown = 2;
 }
 function enterTag() {
-  const base = net.room ? net.room.replace(TAG_SUFFIX, '') : (roomText || 'PUBLIC');
-  tag.prevRoom = net.room && !tagActive() ? net.room : null;
+  const base = net.room ? net.room.replace(/_type\d$/, '') : (roomText || 'PUBLIC');
+  tag.prevRoom = net.room && !/_type\d$/.test(net.room) ? net.room : null;
   setMap('tag');
   teleportTo(ARENA_ARRIVE, 0);
   if (net.room !== base + TAG_SUFFIX) { roomText = base; netJoin(base + TAG_SUFFIX); }
   tagFx(false);
 }
-function exitTag() {
+function exitTag() { exitToLobby(LOBBY_ARRIVE, -Math.PI / 2); }
+function exitToLobby(arrive, flatYaw) {
   setMap('lobby');
-  teleportTo(LOBBY_ARRIVE, -Math.PI / 2);
-  if (tagActive()) {
+  resetPunch();
+  teleportTo(arrive, flatYaw);
+  if (net.room && /_type\d$/.test(net.room)) {
     const back = tag.prevRoom;
     tag.prevRoom = null;
     if (back) { roomText = back; netJoin(back); } else netLeave();
@@ -1443,6 +1448,274 @@ function updateTag(dt, handList) {
   drawBoard();
 }
 
+// ---------- PUNCH game mode ("_type2") ----------
+// Small floating platform. Hit people with fast hand swings to knock them back.
+// Fall off = you're out and become a ghost (only other ghosts can see you).
+// When 1 player is left, wait 3 seconds, then a new game starts and everyone respawns.
+const PUNCH_SUFFIX = '_type2';
+const PUNCH_HALF = 6;
+const PUNCH_LOBBY_ARRIVE = new V(13, 0, -2);
+const punchActive = () => !!(net.room && net.room.endsWith(PUNCH_SUFFIX));
+const P = { round: 0, phase: 'waiting', ghosts: [], winner: null, endAt: 0, roundPlayers: new Set(), lastBroadcast: 0, myLook: null, elimSent: false, hitCd: new Map() };
+let stunUntil = 0;
+const amGhost = () => punchActive() && P.ghosts.includes(myId());
+
+const punchMap = new THREE.Group();
+punchMap.visible = false;
+scene.add(punchMap);
+mapGroups.punch = punchMap;
+mapColliders.punch = [{ min: new V(-PUNCH_HALF, -1.5, -PUNCH_HALF), max: new V(PUNCH_HALF, 0, PUNCH_HALF) }];
+{
+  // platform with a grid on top
+  const plat = new THREE.Mesh(new THREE.BoxGeometry(PUNCH_HALF * 2, 1.5, PUNCH_HALF * 2), new THREE.MeshLambertMaterial({ color: 0x3d2a63 }));
+  plat.position.y = -0.75;
+  punchMap.add(plat);
+  const cv = document.createElement('canvas'); cv.width = cv.height = 512;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#5b3f8c'; g.fillRect(0, 0, 512, 512);
+  g.strokeStyle = '#8a68c9'; g.lineWidth = 4;
+  for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * 64, 0); g.lineTo(i * 64, 512); g.stroke(); g.beginPath(); g.moveTo(0, i * 64); g.lineTo(512, i * 64); g.stroke(); }
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(PUNCH_HALF * 2, PUNCH_HALF * 2), new THREE.MeshLambertMaterial({ map: tex }));
+  top.rotation.x = -Math.PI / 2; top.position.y = 0.002;
+  punchMap.add(top);
+  // glowing edges so you can see where the drop is
+  const edgeMat = new THREE.MeshBasicMaterial({ color: 0xff6fd8 });
+  [[0, -PUNCH_HALF, PUNCH_HALF * 2 + 0.1, 0.08], [0, PUNCH_HALF, PUNCH_HALF * 2 + 0.1, 0.08], [-PUNCH_HALF, 0, 0.08, PUNCH_HALF * 2], [PUNCH_HALF, 0, 0.08, PUNCH_HALF * 2]].forEach(([x, z, w, d]) => {
+    const e = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), edgeMat);
+    e.position.set(x, 0.03, z);
+    punchMap.add(e);
+  });
+  // floating rocks far below, for depth
+  const rm = new THREE.MeshLambertMaterial({ color: 0x2c1f48 });
+  for (let i = 0; i < 16; i++) {
+    const s = 1 + Math.random() * 3;
+    const r = new THREE.Mesh(new THREE.BoxGeometry(s, s * 0.6, s), rm);
+    const a = Math.random() * Math.PI * 2, d = 8 + Math.random() * 25;
+    r.position.set(Math.cos(a) * d, -5 - Math.random() * 20, Math.sin(a) * d);
+    r.rotation.y = Math.random() * 3;
+    punchMap.add(r);
+  }
+}
+const pBoardCv = document.createElement('canvas'); pBoardCv.width = 1024; pBoardCv.height = 256;
+const pBoardTex = new THREE.CanvasTexture(pBoardCv); pBoardTex.colorSpace = THREE.SRGBColorSpace;
+const pBoard = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.5), new THREE.MeshBasicMaterial({ map: pBoardTex, fog: false }));
+pBoard.position.set(0, 3.2, -PUNCH_HALF - 1);
+punchMap.add(pBoard);
+let pBoardText = null;
+function drawPunchBoard() {
+  const me = myId();
+  const alive = [me, ...remotes.keys()].filter((id) => id && !P.ghosts.includes(id)).length;
+  let big, small = '';
+  if (!punchActive()) big = 'PUNCH - connecting...';
+  else if (P.phase === 'waiting') { big = 'waiting for players...'; small = 'need 2 or more'; }
+  else if (P.phase === 'playing') {
+    big = amGhost() ? "you're out! spectating" : `${alive} left - knock them off!`;
+    small = 'swing your hands fast to punch';
+  } else {
+    big = !P.winner ? 'nobody wins!' : P.winner === me ? 'YOU WIN!' : `${(remotes.get(P.winner) || { name: '?' }).name} WINS!`;
+    small = `new game in ${Math.max(0, Math.ceil((P.endAt - performance.now()) / 1000))}`;
+  }
+  const t = big + '|' + small;
+  if (t === pBoardText) return;
+  pBoardText = t;
+  const g = pBoardCv.getContext('2d');
+  g.fillStyle = '#1a0b33'; g.fillRect(0, 0, 1024, 256);
+  g.strokeStyle = '#ff6fd8'; g.lineWidth = 12; g.strokeRect(6, 6, 1012, 244);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#ffffff'; g.font = 'bold 84px system-ui, sans-serif';
+  g.fillText(big, 512, small ? 105 : 130);
+  if (small) { g.fillStyle = '#ffb3ec'; g.font = 'bold 44px system-ui, sans-serif'; g.fillText(small, 512, 195); }
+  pBoardTex.needsUpdate = true;
+}
+drawPunchBoard();
+
+makePortal(lobbyMap, new V(16, 0, -2), -Math.PI / 2, 'PUNCH', 0.98, enterPunch);   // normal map -> punch map (faces spawn)
+makePortal(punchMap, new V(0, 0, 5.2), Math.PI, 'LOBBY', 0.55, () => exitToLobby(PUNCH_LOBBY_ARRIVE, Math.PI / 2));
+
+function punchSpawn() {
+  const a = Math.random() * Math.PI * 2, r = 1 + Math.random() * 2.5;
+  return new V(Math.cos(a) * r, 0, Math.sin(a) * r - 0.5);
+}
+function respawnPunch() { teleportTo(punchSpawn(), Math.random() * Math.PI * 2); }
+function resetPunch() {
+  P.round = 0; P.phase = 'waiting'; P.ghosts = []; P.winner = null; P.endAt = 0;
+  P.roundPlayers = new Set(); P.elimSent = false; P.myLook = null;
+}
+function enterPunch() {
+  const base = net.room ? net.room.replace(/_type\d$/, '') : (roomText || 'PUBLIC');
+  tag.prevRoom = net.room && !/_type\d$/.test(net.room) ? net.room : null;
+  setMap('punch');
+  resetPunch();
+  respawnPunch();
+  if (net.room !== base + PUNCH_SUFFIX) { roomText = base; netJoin(base + PUNCH_SUFFIX); }
+  beep([440, 660], 'triangle');
+}
+
+// sounds
+function beep(freqs, type = 'square', step = 0.09, vol = 0.15) {
+  if (!actx) return;
+  const t = actx.currentTime;
+  freqs.forEach((f, i) => {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + i * step); g.gain.exponentialRampToValueAtTime(vol, t + i * step + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + i * step + step + 0.05);
+    o.connect(g).connect(actx.destination); o.start(t + i * step); o.stop(t + i * step + step + 0.07);
+  });
+}
+function buzz(strength, ms) {
+  for (const h of hands) {
+    const ha = h.source && h.source.gamepad && h.source.gamepad.hapticActuators && h.source.gamepad.hapticActuators[0];
+    if (ha && ha.pulse) ha.pulse(strength, ms);
+  }
+}
+
+// ghost look: see-through, no outline
+function setGhostLook(roots, on) {
+  for (const r of roots) if (r) r.traverse((o) => {
+    if (!o.material || Array.isArray(o.material)) return;
+    if (o.material === outlineMat) { o.visible = !on; return; }
+    const m = o.material;
+    m.transparent = on; m.opacity = on ? 0.35 : 1; m.depthWrite = !on; m.needsUpdate = true;
+  });
+}
+
+// networking (host is the referee)
+function punchBroadcast() {
+  P.lastBroadcast = performance.now();
+  const m = { t: 'pstate', round: P.round, phase: P.phase, ghosts: P.ghosts, winner: P.winner, left: Math.max(0, P.endAt - performance.now()) };
+  for (const c of net.conns.values()) if (c.open) c.send(m);
+}
+function onPunchMsg(m, from) {
+  if (!punchActive()) return;
+  if (m.t === 'pstate' && !net.host && from === net.hostConn) {
+    const round = Number(m.round) || 0;
+    P.phase = ['waiting', 'playing', 'ending'].includes(m.phase) ? m.phase : 'waiting';
+    P.ghosts = Array.isArray(m.ghosts) ? m.ghosts.filter((x) => typeof x === 'string') : [];
+    P.winner = typeof m.winner === 'string' ? m.winner : null;
+    P.endAt = performance.now() + Math.min(5000, Math.max(0, Number(m.left) || 0));
+    if (round !== P.round) { P.round = round; newRoundLocal(); }
+  } else if (m.t === 'elim' && net.host) {
+    if (m.id === from.peer) hostElim(m.id);
+  } else if (m.t === 'punch') {
+    if (m.target === myId()) receivePunch(m);
+    else if (net.host) { const c = net.conns.get(m.target); if (c && c.open) c.send(m); }
+  }
+}
+function hostElim(id) {
+  if (P.phase !== 'playing' || P.ghosts.includes(id)) return;
+  P.ghosts.push(id);
+  punchBroadcast();
+}
+function startRound(ids) {
+  P.round++; P.phase = 'playing'; P.ghosts = []; P.winner = null; P.endAt = 0;
+  P.roundPlayers = new Set(ids);
+  punchBroadcast();
+  newRoundLocal();
+}
+function newRoundLocal() {
+  P.elimSent = false;
+  if (currentMap === 'punch') { respawnPunch(); beep([392, 523, 659], 'triangle'); }
+}
+function receivePunch(m) {
+  if (currentMap !== 'punch' || amGhost() || !Array.isArray(m.v) || m.v.length !== 3 || !m.v.every(Number.isFinite)) return;
+  const v = new V(m.v[0], m.v[1], m.v[2]);
+  if (v.length() > 12) v.setLength(12);
+  vel.copy(v);
+  stunUntil = performance.now() + 450;     // hands can't grab for a moment so you actually fly
+  hands.forEach((h) => { h.touching = false; });
+  vHist.length = 0;
+  wasTouching = false;
+  beep([180, 120], 'sawtooth', 0.06, 0.25);
+  buzz(1, 200);
+}
+function sendPunch(target, v) {
+  const m = { t: 'punch', by: myId(), target, v: [v.x, v.y, v.z].map((x) => Math.round(x * 100) / 100) };
+  if (net.host) { const c = net.conns.get(target); if (c && c.open) c.send(m); }
+  else if (net.hostConn && net.hostConn.open) net.hostConn.send(m);
+}
+
+const _hpos = new V(), _hv = new V();
+function updatePunch(dt, handList) {
+  const now = performance.now();
+  const active = punchActive();
+  const me = myId();
+
+  // referee
+  if (active && net.host && net.peer && net.peer.open) {
+    const ids = [me, ...remotes.keys()];
+    let changed = false;
+    const before = P.ghosts.length;
+    P.ghosts = P.ghosts.filter((id) => ids.includes(id));
+    if (P.ghosts.length !== before) changed = true;
+    if (P.phase !== 'waiting') for (const id of ids) {
+      if (!P.roundPlayers.has(id) && !P.ghosts.includes(id)) { P.ghosts.push(id); changed = true; } // late joiners spectate
+    }
+    const alive = ids.filter((id) => !P.ghosts.includes(id));
+    if (P.phase === 'waiting') { if (ids.length >= 2) startRound(ids); }
+    else if (ids.length < 2) { P.phase = 'waiting'; P.ghosts = []; P.winner = null; changed = true; }
+    else if (P.phase === 'playing' && alive.length <= 1) {
+      P.phase = 'ending'; P.winner = alive[0] || null; P.endAt = now + 3000; changed = true;
+    } else if (P.phase === 'ending' && now >= P.endAt) startRound(ids);
+    if (changed || now - P.lastBroadcast > 1000) punchBroadcast();
+  }
+
+  // falling off the platform
+  if (currentMap === 'punch' && headW.y < -5) {
+    if (active && P.phase === 'playing' && !amGhost() && !P.elimSent) {
+      P.elimSent = true;
+      if (!P.ghosts.includes(me)) P.ghosts.push(me);
+      if (net.host) punchBroadcast();
+      else if (net.hostConn && net.hostConn.open) net.hostConn.send({ t: 'elim', id: me });
+      beep([523, 392, 262], 'triangle', 0.12);
+      buzz(0.6, 300);
+    }
+    respawnPunch(); // back on the platform (as a ghost if you're out)
+  }
+
+  // punching: a fast hand swing that hits someone knocks them back
+  const canPunch = active && currentMap === 'punch' && !amGhost();
+  for (const h of handList) {
+    if (!h.source && !h.fake) continue;
+    h.grip.getWorldPosition(_hpos);
+    if (!h.pp) { h.pp = _hpos.clone(); continue; }
+    _hv.subVectors(_hpos, h.pp).divideScalar(dt);
+    h.pp.copy(_hpos);
+    if (!canPunch) continue;
+    const rel = _hv.clone().sub(vel);        // arm swing, not just running into people
+    const speed = rel.length();
+    if (speed < 2.0) continue;
+    for (const [id, r] of remotes) {
+      if (P.ghosts.includes(id)) continue;
+      if (_hpos.distanceTo(r.head.position) > 0.3 && _hpos.distanceTo(r.body.position) > 0.36) continue;
+      if (now - (P.hitCd.get(id) || 0) < 400) continue;
+      P.hitCd.set(id, now);
+      const imp = rel.clone().normalize().multiplyScalar(THREE.MathUtils.clamp(speed * 1.6, 4, 10));
+      imp.y = Math.max(imp.y, 0) + 2.5;
+      sendPunch(id, imp);
+      tapFx(h, 1);
+    }
+  }
+
+  // ghosts: see-through for you, invisible to players who are still in
+  const meGhost = amGhost();
+  if (P.myLook !== meGhost) {
+    P.myLook = meGhost;
+    setGhostLook([headG, body, ...[...hands, ...flatHands].flatMap((h) => [h.visual, h.arm])], meGhost);
+  }
+  for (const [id, r] of remotes) {
+    const g = active && P.ghosts.includes(id);
+    if (g && !meGhost) {
+      r.head.visible = r.body.visible = r.tag.visible = false;
+      r.hands.forEach((x) => { x.visible = false; });
+      r.arms.forEach((x) => { x.visible = false; });
+    } else { r.head.visible = r.body.visible = r.tag.visible = true; }
+    if (r.ghostLook !== g) { r.ghostLook = g; setGhostLook([r.head, r.body, ...r.hands, ...r.arms], g); }
+  }
+  drawPunchBoard();
+}
+
 const _tq = new THREE.Quaternion(), _tp = new V();
 function updateRemotes(dt) {
   const k = 1 - Math.exp(-15 * dt), nowMs = performance.now();
@@ -1495,6 +1768,7 @@ function commonUpdate(dt, now, handList) {
   readCurls(handList);
   updateVoice();
   updateTag(dt, handList);
+  updatePunch(dt, handList);
   checkPortals(dt);
   animateKeys(dt);
   netTick(dt, handList);
@@ -1640,8 +1914,21 @@ fistBtn.addEventListener('touchstart', (e) => { fistTouch = true; e.preventDefau
 fistBtn.addEventListener('touchend', () => { fistTouch = false; });
 fistBtn.addEventListener('touchcancel', () => { fistTouch = false; });
 
+// in the punch map there's only floor on the platform
+function flatFloorY() {
+  if (currentMap !== 'punch') return FLOOR;
+  const x = rig.position.x, z = rig.position.z;
+  return (Math.abs(x) <= PUNCH_HALF && Math.abs(z) <= PUNCH_HALF && rig.position.y > FLOOR - 0.4) ? FLOOR : -Infinity;
+}
 function flatUpdate(dt) {
   updateFists();
+  // making a fist throws a quick punch forward
+  flatHands.forEach((h) => {
+    const on = h.handed === 'left' ? fistL : fistR;
+    if (on && !h.wasFist) h.punchT = 0.2;
+    h.wasFist = on;
+    h.punchT = Math.max(0, (h.punchT || 0) - dt);
+  });
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
 
   // input direction
@@ -1657,8 +1944,10 @@ function flatUpdate(dt) {
   const sx = Math.sin(yaw), cz = Math.cos(yaw);
   const tx = (ix * cz + iz * sx) * speed, tz = (-ix * sx + iz * cz) * speed;
 
-  const grounded = rig.position.y <= FLOOR + 0.001;
-  const k = 1 - Math.exp(-(grounded ? 12 : 2) * dt);
+  const floorY = flatFloorY();
+  const grounded = rig.position.y <= floorY + 0.001;
+  const stunned = performance.now() < stunUntil;
+  const k = stunned ? 0 : 1 - Math.exp(-(grounded ? 12 : 2) * dt);
   vel.x += (tx - vel.x) * k;
   vel.z += (tz - vel.z) * k;
 
@@ -1669,9 +1958,9 @@ function flatUpdate(dt) {
   wantJump = false;
   vel.y -= G * dt;
   rig.position.addScaledVector(vel, dt);
-  if (rig.position.y < FLOOR) {
+  if (rig.position.y < floorY) {
     if (vel.y < -3) tapFx({}, Math.min(1, -vel.y / 8));
-    rig.position.y = FLOOR;
+    rig.position.y = floorY;
     vel.y = Math.max(vel.y, 0);
   }
 
@@ -1685,10 +1974,11 @@ function flatUpdate(dt) {
     const side = h.handed === 'left' ? -1 : 1;
     const p = walkPhase + i * Math.PI;
     const air = grounded ? 0 : 1;
+    const punch = h.punchT > 0 ? Math.sin((1 - h.punchT / 0.2) * Math.PI) : 0;
     h.grip.position.set(
-      side * (0.24 + air * 0.12),
-      -0.26 + Math.max(0, Math.sin(p)) * 0.1 * amp + air * 0.18 - pitch * 0.05,
-      -0.42 - Math.cos(p) * 0.16 * amp
+      side * (0.24 + air * 0.12 - punch * 0.18),
+      -0.26 + Math.max(0, Math.sin(p)) * 0.1 * amp + air * 0.18 - pitch * 0.05 + punch * 0.12,
+      -0.42 - Math.cos(p) * 0.16 * amp - punch * 0.45
     );
     h.grip.rotation.set(0.75 - air * 0.4, side * -0.15, side * 0.1);
   });
