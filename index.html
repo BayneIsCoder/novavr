@@ -162,7 +162,10 @@ groundGeo.rotateX(-Math.PI / 2);
   }
   groundGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
 }
-scene.add(new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ vertexColors: true })));
+// ===== NORMAL MAP (lobby): grassy field, mirror, computer =====
+const lobbyMap = new THREE.Group();
+scene.add(lobbyMap);
+lobbyMap.add(new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ vertexColors: true })));
 
 // grass blades
 const grassTime = { value: 0 };
@@ -193,22 +196,22 @@ const grass = new THREE.InstancedMesh(bladeGeo, grassMat, GRASS_N);
     grass.setColorAt(i, col);
   }
 }
-scene.add(grass);
+lobbyMap.add(grass);
 
 // ---------- mirror (so you can see yourself) ----------
 const mirror = new Reflector(new THREE.PlaneGeometry(2.4, 2.6), {
   textureWidth: 1536, textureHeight: 1664, color: 0xdddddd
 });
 mirror.position.set(0, 1.4, -3);
-scene.add(mirror);
+lobbyMap.add(mirror);
 const frameMat = new THREE.MeshLambertMaterial({ color: 0x6b3fa0 });
 const frame = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.9, 0.12), frameMat);
 frame.position.set(0, 1.4, -3.07);
-scene.add(frame);
+lobbyMap.add(frame);
 [-1.1, 1.1].forEach((x) => {
   const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.3, 0.4), frameMat);
   leg.position.set(x, 0.0, -3.05);
-  scene.add(leg);
+  lobbyMap.add(leg);
 });
 
 // "nova" sign
@@ -221,7 +224,7 @@ scene.add(frame);
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.5),
     new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, fog: false }));
   sign.position.set(0, 3.15, -3);
-  scene.add(sign);
+  lobbyMap.add(sign);
 }
 
 // ---------- avatar (based on the drawing) ----------
@@ -438,6 +441,8 @@ function toWorld(local, out) { return out.copy(local).applyQuaternion(rig.quater
 
 // hand colliders: the ground plane + axis-aligned boxes (the computer desk etc.)
 const colliders = []; // { min: V, max: V, onTap?: (point, normal, hand) => void }
+// the mirror and its frame are solid
+colliders.push({ min: new V(-1.35, -0.05, -3.13), max: new V(1.35, 2.85, -2.99) });
 const FACE_N = [new V(-1, 0, 0), new V(1, 0, 0), new V(0, -1, 0), new V(0, 1, 0), new V(0, 0, -1), new V(0, 0, 1)];
 function findContact(p) {
   if (p.y < HAND_R) return { anchor: new V(p.x, HAND_R, p.z), normal: FACE_N[3], col: null };
@@ -456,6 +461,44 @@ function findContact(p) {
     return { anchor: new V(q[0], q[1], q[2]), normal: FACE_N[best], col: c };
   }
   return null;
+}
+
+// head collisions: your head is a sphere that gets pushed out of the ground and anything solid
+const HEAD_COL_R = 0.17;
+const _hc = new V(), _cp = new V(), _hn = new V();
+function headCollide(useGround) {
+  toWorld(camera.position, _hc);
+  for (let iter = 0; iter < 3; iter++) {
+    let hit = false;
+    if (useGround && _hc.y < HEAD_COL_R) {
+      const push = HEAD_COL_R - _hc.y;
+      rig.position.y += push; _hc.y += push;
+      if (vel.y < 0) vel.y = 0;
+      hit = true;
+    }
+    for (const c of colliders) {
+      _cp.set(
+        THREE.MathUtils.clamp(_hc.x, c.min.x, c.max.x),
+        THREE.MathUtils.clamp(_hc.y, c.min.y, c.max.y),
+        THREE.MathUtils.clamp(_hc.z, c.min.z, c.max.z));
+      _hn.subVectors(_hc, _cp);
+      const d = _hn.length();
+      if (d >= HEAD_COL_R) continue;
+      let push;
+      if (d > 1e-5) { _hn.divideScalar(d); push = HEAD_COL_R - d; }
+      else { // head center inside the box: leave by the closest face
+        const f = [_hc.x - c.min.x, c.max.x - _hc.x, _hc.y - c.min.y, c.max.y - _hc.y, _hc.z - c.min.z, c.max.z - _hc.z];
+        let bi = 0; for (let i = 1; i < 6; i++) if (f[i] < f[bi]) bi = i;
+        _hn.copy(FACE_N[bi]); push = f[bi] + HEAD_COL_R;
+      }
+      rig.position.addScaledVector(_hn, push);
+      _hc.addScaledVector(_hn, push);
+      const vn = vel.dot(_hn);
+      if (vn < 0) vel.addScaledVector(_hn, -vn);
+      hit = true;
+    }
+    if (!hit) break;
+  }
 }
 
 function physics(dt, now) {
@@ -520,8 +563,8 @@ function physics(dt, now) {
     rig.position.addScaledVector(vel, dt);
   }
 
-  // NO body colliders: only the hands touch the world.
-  // You sink until your hands meet the ground, so you never have to reach down for it.
+  // No body colliders: hands hold you up. Only your head bumps into things (see headCollide).
+  headCollide(true);
   // Safety net only: if tracking is lost and you fall far, respawn.
   if (rig.position.y < -10) {
     rig.position.set(0, 0, 0);
@@ -586,7 +629,7 @@ function updateAvatar(handList = hands) {
 const PC = new V(2.6, 0, -2.0), DESK_TOP = 0.5, KU = 0.075;
 const computer = new THREE.Group();
 computer.position.copy(PC);
-scene.add(computer);
+lobbyMap.add(computer);
 const deskMat = new THREE.MeshLambertMaterial({ color: 0x4b2d73 });
 const darkMat = new THREE.MeshLambertMaterial({ color: 0x1c1030 });
 function pcBox(w, h, d, mat, x, y, z) {
@@ -1068,9 +1111,13 @@ function updateVoice() {
 // Classic tag (not infection): exactly one player is IT. IT is bright purple. Touch someone to make them IT.
 const TAG_SUFFIX = '_type1';
 const IT_COLOR = 0xb24dff;
-const ARENA = new V(0, 0, -320);
 const LOBBY_ARRIVE = new V(-13, 0, -2);
-const ARENA_ARRIVE = new V(0, 0, 9);
+const ARENA_ARRIVE = new V(0, 0, 11);
+// the two maps: only one is shown (and solid) at a time
+const tagMap = new THREE.Group();
+tagMap.visible = false;
+scene.add(tagMap);
+const mapColliders = { lobby: [...colliders], tag: [] };
 const tag = { it: null, prevIt: null, changedAt: 0, lastBroadcast: 0, prevRoom: null, myTint: false, reqAt: 0 };
 let portalCooldown = 0;
 const tagActive = () => !!(net.room && net.room.endsWith(TAG_SUFFIX));
@@ -1098,7 +1145,7 @@ function labelPlane(text, w, h, color = '#ffffff') {
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, side: THREE.DoubleSide }));
 }
-function makePortal(pos, rotY, label, hue, onEnter) {
+function makePortal(parent, pos, rotY, label, hue, onEnter) {
   const g = new THREE.Group();
   g.position.copy(pos); g.position.y = 1.3; g.rotation.y = rotY;
   const ring = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.09, 12, 48), new THREE.MeshBasicMaterial({ color: 0xe0b3ff, fog: false }));
@@ -1108,36 +1155,101 @@ function makePortal(pos, rotY, label, hue, onEnter) {
   const lbl = labelPlane(label, 1.6, 0.5);
   lbl.position.y = 1.55;
   g.add(lbl);
-  scene.add(g);
+  parent.add(g);
   g.updateMatrixWorld(true);
-  portals.push({ g, disc, onEnter });
+  portals.push({ g, disc, onEnter, map: parent === lobbyMap ? 'lobby' : 'tag' });
 }
-makePortal(new V(-16, 0, -2), Math.PI / 2, 'TAG', 0.78, enterTag);          // lobby -> arena (faces spawn)
-makePortal(ARENA.clone().add(new V(0, 0, 14)), Math.PI, 'LOBBY', 0.55, exitTag); // arena -> lobby
+makePortal(lobbyMap, new V(-16, 0, -2), Math.PI / 2, 'TAG', 0.78, enterTag);    // normal map -> tag map (faces spawn)
+makePortal(tagMap, new V(0, 0, 16), Math.PI, 'LOBBY', 0.55, exitTag);           // tag map -> normal map
 
-// arena: same grassy field + things to climb
-const arenaGrass = new THREE.InstancedMesh(bladeGeo, grassMat, GRASS_N);
-arenaGrass.instanceMatrix.array.set(grass.instanceMatrix.array);
-arenaGrass.instanceColor = grass.instanceColor;
-arenaGrass.position.copy(ARENA);
-scene.add(arenaGrass);
+// ===== TAG MAP: a walled arena with teal grass, stone walls, rocks and glowing crystals =====
+const tagGroundGeo = new THREE.PlaneGeometry(400, 400, 80, 80);
+tagGroundGeo.rotateX(-Math.PI / 2);
+{
+  const p = tagGroundGeo.attributes.position, cols = new Float32Array(p.count * 3);
+  const a = new THREE.Color(0x1f5c5a), b = new THREE.Color(0x3a8c80), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i);
+    const n = 0.5 + 0.3 * Math.sin(x * 0.2) * Math.cos(z * 0.17) + 0.2 * Math.sin(x * 0.07 - z * 0.05);
+    c.copy(a).lerp(b, THREE.MathUtils.clamp(n + (Math.random() - 0.5) * 0.15, 0, 1));
+    cols.set([c.r, c.g, c.b], i * 3);
+  }
+  tagGroundGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+}
+tagMap.add(new THREE.Mesh(tagGroundGeo, new THREE.MeshLambertMaterial({ vertexColors: true })));
+
+const TAG_HALF = 22;
+const tagGrassN = 16000;
+const tagGrass = new THREE.InstancedMesh(bladeGeo, grassMat, tagGrassN);
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new V(), pos = new V(), col = new THREE.Color();
+  for (let i = 0; i < tagGrassN; i++) {
+    pos.set((Math.random() * 2 - 1) * TAG_HALF, 0, (Math.random() * 2 - 1) * TAG_HALF);
+    e.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.4);
+    q.setFromEuler(e); sc.set(1, 0.5 + Math.random() * 0.8, 1);
+    m.compose(pos, q, sc); tagGrass.setMatrixAt(i, m);
+    col.setHSL(0.45 + Math.random() * 0.06, 0.5 + Math.random() * 0.2, 0.3 + Math.random() * 0.15);
+    tagGrass.setColorAt(i, col);
+  }
+}
+tagMap.add(tagGrass);
+
+function tagBlock(x, y, z, w, h, d, mat) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  tagMap.add(m);
+  mapColliders.tag.push({ min: new V(x - w / 2, y - h / 2, z - d / 2), max: new V(x + w / 2, y + h / 2, z + d / 2) });
+  return m;
+}
+// stone walls around the arena (climbable)
+const wallMat = new THREE.MeshLambertMaterial({ color: 0x4a3f63 });
+const WALL_H = 3;
+tagBlock(0, WALL_H / 2, -TAG_HALF - 0.5, TAG_HALF * 2 + 2, WALL_H, 1, wallMat);
+tagBlock(0, WALL_H / 2, TAG_HALF + 0.5, TAG_HALF * 2 + 2, WALL_H, 1, wallMat);
+tagBlock(-TAG_HALF - 0.5, WALL_H / 2, 0, 1, WALL_H, TAG_HALF * 2, wallMat);
+tagBlock(TAG_HALF + 0.5, WALL_H / 2, 0, 1, WALL_H, TAG_HALF * 2, wallMat);
+// rocks and platforms to climb
 const rockMats = [0x6b5a8e, 0x58497a, 0x7c6aa0].map((c) => new THREE.MeshLambertMaterial({ color: c }));
 [
   [6, 0.5, 0, 3, 1, 3], [-7, 1, -4, 2, 2, 2], [0, 1.5, -6, 1, 3, 1], [-4, 0.4, 5, 4, 0.8, 2],
   [9, 1.25, -7, 2.5, 2.5, 2.5], [-11, 0.75, 3, 1.5, 1.5, 4], [3, 2, -12, 1.2, 4, 1.2], [-3, 1, -11, 3, 2, 1],
-  [12, 0.6, 6, 2, 1.2, 2], [-14, 1.75, -8, 2, 3.5, 2]
-].forEach(([x, y, z, w, h, d], i) => {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), rockMats[i % 3]);
-  m.position.set(ARENA.x + x, y, ARENA.z + z);
-  scene.add(m);
-  colliders.push({ min: new V(m.position.x - w / 2, y - h / 2, m.position.z - d / 2), max: new V(m.position.x + w / 2, y + h / 2, m.position.z + d / 2) });
+  [12, 0.6, 6, 2, 1.2, 2], [-14, 1.75, -8, 2, 3.5, 2], [15, 2.5, -15, 3, 5, 3], [-16, 1.25, 12, 3, 2.5, 3]
+].forEach(([x, y, z, w, h, d], i) => tagBlock(x, y, z, w, h, d, rockMats[i % 3]));
+// glowing crystals
+const crystalMat = new THREE.MeshBasicMaterial({ color: 0xc98cff });
+const crystalGeo = new THREE.CylinderGeometry(0.35, 0.5, 1, 6);
+[[-8, 9, 3.5], [10, 12, 2.5], [-18, -2, 4], [18, 2, 3], [5, -18, 4.5], [-6, -17, 3]].forEach(([x, z, h]) => {
+  const m = new THREE.Mesh(crystalGeo, crystalMat);
+  m.scale.set(1, h, 1); m.position.set(x, h / 2, z);
+  tagMap.add(m);
+  mapColliders.tag.push({ min: new V(x - 0.45, 0, z - 0.45), max: new V(x + 0.45, h, z + 0.45) });
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8), new THREE.MeshBasicMaterial({ color: 0xb24dff, transparent: true, opacity: 0.15, depthWrite: false }));
+  halo.scale.set(0.9, h * 0.7, 0.9); halo.position.set(x, h / 2, z);
+  tagMap.add(halo);
 });
-// scoreboard in the arena
+// sign
+const tagSign = labelPlane('TAG ARENA', 4, 0.9);
+tagSign.position.set(0, 4.6, -TAG_HALF + 0.05);
+tagMap.add(tagSign);
+
+// scoreboard
 const boardCv = document.createElement('canvas'); boardCv.width = 1024; boardCv.height = 256;
 const boardTex = new THREE.CanvasTexture(boardCv); boardTex.colorSpace = THREE.SRGBColorSpace;
 const board = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.5), new THREE.MeshBasicMaterial({ map: boardTex, fog: false }));
-board.position.set(ARENA.x, 5, ARENA.z - 16);
-scene.add(board);
+board.position.set(0, 3.6, -TAG_HALF + 0.05);
+tagMap.add(board);
+
+// switch which map is loaded
+let currentMap = 'lobby';
+function setMap(name) {
+  currentMap = name;
+  lobbyMap.visible = name === 'lobby';
+  tagMap.visible = name === 'tag';
+  colliders.length = 0;
+  colliders.push(...mapColliders[name]);
+  hands.forEach((h) => { h.touching = false; });
+}
+setMap('lobby');
 let boardText = null;
 function drawBoard() {
   let t;
@@ -1173,11 +1285,13 @@ function teleportTo(p, flatYaw) {
 function enterTag() {
   const base = net.room ? net.room.replace(TAG_SUFFIX, '') : (roomText || 'PUBLIC');
   tag.prevRoom = net.room && !tagActive() ? net.room : null;
-  teleportTo(ARENA.clone().add(ARENA_ARRIVE), 0);
+  setMap('tag');
+  teleportTo(ARENA_ARRIVE, 0);
   if (net.room !== base + TAG_SUFFIX) { roomText = base; netJoin(base + TAG_SUFFIX); }
   tagFx(false);
 }
 function exitTag() {
+  setMap('lobby');
   teleportTo(LOBBY_ARRIVE, -Math.PI / 2);
   if (tagActive()) {
     const back = tag.prevRoom;
@@ -1190,6 +1304,7 @@ function checkPortals(dt) {
   portalCooldown = Math.max(0, portalCooldown - dt);
   const t = performance.now() / 1000;
   for (const p of portals) {
+    if (p.map !== currentMap) continue;
     p.disc.material.uniforms.uTime.value = t;
     if (portalCooldown > 0) continue;
     const l = p.g.worldToLocal(headW.clone());
@@ -1549,6 +1664,8 @@ renderer.setAnimationLoop((t) => {
   if (!renderer.xr.isPresenting) {
     if (!flatMode) return;
     flatUpdate(dt);
+    rig.updateMatrixWorld(true);
+    headCollide(false);
     updateAvatar(flatHands);
     commonUpdate(dt, now, flatHands);
     renderer.render(scene, camera);
