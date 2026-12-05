@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.virtualwirevr.novavr",
+      "sha256_cert_fingerprints": [
+        "F3:25:B8:2C:06:CD:74:B8:7B:2A:DC:60:29:C8:D5:DB:B0:71:6A:62:A7:92:08:AA:F7:F5:03:9D:21:FE:16:6F"
+      ]
+    }
+  }
+]

@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <title>nova</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});</script>
 <style>
   html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; }
   #menu { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 14px; }
@@ -394,6 +398,7 @@ for (let i = 0; i < 2; i++) {
     curl: [0, 0, 0], touching: false, anchor: new V(), normal: new V(0, 1, 0), world: new V(), prevWorld: new V(), lastTap: 0
   };
   grip.addEventListener('connected', (e) => {
+    if (e.data && e.data.hand) return; // controllers only: tracked hands are ignored
     h.source = e.data;
     h.handed = e.data.handedness || 'right';
     if (h.visual) grip.remove(h.visual);
@@ -2036,6 +2041,9 @@ btn.addEventListener('click', async () => {
     await startMic();
     btn.disabled = false;
   }
+  if (!(await enterVR())) btn.textContent = 'TAP AGAIN TO ENTER VR'; // the browser may need a fresh tap after the mic prompt
+});
+async function enterVR() {
   try {
     session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
     await renderer.xr.setSession(session);
@@ -2043,13 +2051,23 @@ btn.addEventListener('click', async () => {
     rig.rotation.set(0, 0, 0);
     respawn();
     session.addEventListener('end', () => { session = null; btn.textContent = 'START VR'; });
+    return true;
   } catch (e) {
     console.error(e);
     session = null;
-    // the browser may need a fresh tap after the mic prompt
-    btn.textContent = 'TAP AGAIN TO ENTER VR';
+    return false;
   }
-});
+}
+// In the Quest app (the store APK) the game goes straight into VR: Horizon OS counts tapping the app icon as the
+// click VR needs, and the app already asked for the microphone before opening. If that fails, START VR still works.
+const IN_APP = window.getDigitalGoodsService !== undefined || matchMedia('(display-mode: standalone)').matches;
+if (IN_APP) (async () => {
+  let ok = false;
+  try { ok = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-vr')); } catch (e) {}
+  if (!ok || session) return;
+  if (!actx) initAudio(); else actx.resume();
+  if (await enterVR() && !micAsked) { micAsked = true; startMic(); }
+})();
 // host keep-alive that still runs when the tab is in the background
 setInterval(() => {
   if (net.host) for (const c of net.conns.values()) if (c.open) c.send({ t: 'ka' });
