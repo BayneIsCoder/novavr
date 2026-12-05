@@ -16,7 +16,7 @@
   canvas { display: none; position: fixed; inset: 0; touch-action: none; }
   body.flat canvas { display: block; }
   body.flat #menu { display: none; }
-  #hud { display: none; position: fixed; inset: 0; pointer-events: none; color: #fff; font-size: 13px; }
+  #hud { display: none; position: fixed; inset: 0; z-index: 10; pointer-events: none; color: #fff; font-size: 13px; }
   body.flat #hud { display: block; }
   #help { position: absolute; left: 12px; bottom: 12px; opacity: .8; text-shadow: 0 1px 3px #000; }
   #exit { position: absolute; top: 12px; left: 12px; pointer-events: auto; padding: 8px 16px; border-radius: 999px; border: 2px solid #fff; background: rgba(0,0,0,.25); color: #fff; font-size: 14px; }
@@ -58,7 +58,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 const V = THREE.Vector3;
 
 // ---------- tuning ----------
-const G = 9.8;            // gravity
+const G = 6.5;            // gravity (lower than real-world 9.8 for floatier jumps)
 const HAND_R = 0.045;     // hand collision radius
 const FLOOR = -0.3;       // rig rests this far below ground (makes you "shorter", ground easier to reach)
 const JUMP_MULT = 1.15;   // velocity boost on release
@@ -565,12 +565,9 @@ function physics(dt, now) {
 
   // No body colliders: hands hold you up. Only your head bumps into things (see headCollide).
   headCollide(true);
-  // Safety net only: if tracking is lost and you fall far, respawn.
-  if (rig.position.y < -10) {
-    rig.position.set(0, 0, 0);
-    vel.set(0, 0, 0);
-    vHist.length = 0;
-  }
+  enforceBorder();
+  // Safety net only: if tracking is lost and you fall far, respawn (in the map you're in).
+  if (rig.position.y < -10) respawn();
 
   for (const h of hands) h.prevWorld.copy(h.world);
 }
@@ -1228,9 +1225,12 @@ const crystalGeo = new THREE.CylinderGeometry(0.35, 0.5, 1, 6);
   tagMap.add(halo);
 });
 // sign
-const tagSign = labelPlane('TAG ARENA', 4, 0.9);
-tagSign.position.set(0, 4.6, -TAG_HALF + 0.05);
-tagMap.add(tagSign);
+// invisible border: tall see-through walls on top of the stone walls so nobody can climb out
+const BORDER_H = 60;
+[[0, -TAG_HALF - 0.5, TAG_HALF * 2 + 2, 1], [0, TAG_HALF + 0.5, TAG_HALF * 2 + 2, 1],
+ [-TAG_HALF - 0.5, 0, 1, TAG_HALF * 2], [TAG_HALF + 0.5, 0, 1, TAG_HALF * 2]].forEach(([x, z, w, d]) => {
+  mapColliders.tag.push({ min: new V(x - w / 2, WALL_H, z - d / 2), max: new V(x + w / 2, BORDER_H, z + d / 2) });
+});
 
 // scoreboard
 const boardCv = document.createElement('canvas'); boardCv.width = 1024; boardCv.height = 256;
@@ -1270,6 +1270,27 @@ function drawBoard() {
 }
 drawBoard();
 
+// respawning always keeps you in the map you're in
+function spawnPoint() { return currentMap === 'tag' ? ARENA_ARRIVE : new V(0, 0, 0); }
+function respawn() {
+  const sp = spawnPoint();
+  rig.position.set(sp.x, FLOOR, sp.z);
+  vel.set(0, 0, 0);
+  vHist.length = 0;
+  hands.forEach((h) => { h.touching = false; });
+}
+// hard backup for the invisible border: your head can never leave the tag arena
+const _bh = new V();
+function enforceBorder() {
+  if (currentMap !== 'tag') return;
+  toWorld(camera.position, _bh);
+  const lim = TAG_HALF - HEAD_COL_R;
+  if (Math.abs(_bh.x) > TAG_HALF + 3 || Math.abs(_bh.z) > TAG_HALF + 3) { respawn(); return; }
+  if (_bh.x > lim) { rig.position.x -= _bh.x - lim; vel.x = Math.min(vel.x, 0); }
+  if (_bh.x < -lim) { rig.position.x += -lim - _bh.x; vel.x = Math.max(vel.x, 0); }
+  if (_bh.z > lim) { rig.position.z -= _bh.z - lim; vel.z = Math.min(vel.z, 0); }
+  if (_bh.z < -lim) { rig.position.z += -lim - _bh.z; vel.z = Math.max(vel.z, 0); }
+}
 function teleportTo(p, flatYaw) {
   rig.updateMatrixWorld(true);
   const hw = toWorld(camera.position, new V());
@@ -1491,9 +1512,9 @@ function enterFlat() {
   document.body.classList.add('flat');
   if (isTouch) document.body.classList.add('touch');
   if (!actx) initAudio(); else actx.resume();
-  rig.position.set(0, FLOOR, 0);
   rig.rotation.set(0, 0, 0);
   camera.position.set(0, 1.6, 0);
+  respawn();
   camera.rotation.order = 'YXZ';
   yaw = 0; pitch = 0; vel.set(0, 0, 0);
   flatHands.forEach((h) => { h.grip.visible = true; });
@@ -1625,7 +1646,7 @@ function flatUpdate(dt) {
   vel.z += (tz - vel.z) * k;
 
   if (wantJump && grounded) {
-    vel.y = 5;
+    vel.y = 4.2;
     tapFx({}, 0.7);
   }
   wantJump = false;
@@ -1666,6 +1687,7 @@ renderer.setAnimationLoop((t) => {
     flatUpdate(dt);
     rig.updateMatrixWorld(true);
     headCollide(false);
+    enforceBorder();
     updateAvatar(flatHands);
     commonUpdate(dt, now, flatHands);
     renderer.render(scene, camera);
@@ -1695,9 +1717,8 @@ btn.addEventListener('click', async () => {
     session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
     await renderer.xr.setSession(session);
     btn.textContent = 'EXIT VR';
-    rig.position.set(0, FLOOR, 0);
     rig.rotation.set(0, 0, 0);
-    vel.set(0, 0, 0);
+    respawn();
     session.addEventListener('end', () => { session = null; btn.textContent = 'START VR'; });
   } catch (e) {
     console.error(e);
