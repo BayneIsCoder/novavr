@@ -237,6 +237,44 @@ const outlineMat = new THREE.MeshBasicMaterial({ color: 0x2b2b2b, side: THREE.Ba
 const toon = (c) => new THREE.MeshToonMaterial({ color: c });
 // skin materials are per-avatar so a player can be recolored (e.g. purple when IT in tag)
 function skinMat() { const m = toon(SKIN); m.userData.skin = true; return m; }
+// space texture for players who are IT / infected: dark nebula + stars, slowly drifting
+const spaceTex = (() => {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#07041a'; g.fillRect(0, 0, 512, 256);
+  const blob = (x, y, r, c) => {
+    for (const dx of [-512, 0, 512]) { // wrap around horizontally so the seam doesn't show
+      const gr = g.createRadialGradient(x + dx, y, 0, x + dx, y, r);
+      gr.addColorStop(0, c); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(x + dx - r, y - r, r * 2, r * 2);
+    }
+  };
+  [[80, 70, 120, 'rgba(140,60,255,0.55)'], [300, 180, 140, 'rgba(60,90,255,0.45)'], [430, 60, 100, 'rgba(255,70,200,0.35)'],
+   [200, 140, 90, 'rgba(90,200,255,0.25)'], [470, 210, 90, 'rgba(160,80,255,0.4)']].forEach((b) => blob(...b));
+  for (let i = 0; i < 260; i++) {
+    const x = Math.random() * 512, y = Math.random() * 256, r = Math.random() < 0.9 ? 0.6 + Math.random() : 1.6 + Math.random() * 1.2;
+    g.fillStyle = `rgba(255,255,255,${0.5 + Math.random() * 0.5})`;
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    if (r > 1.6) { g.fillStyle = 'rgba(220,200,255,0.25)'; g.beginPath(); g.arc(x, y, r * 3, 0, Math.PI * 2); g.fill(); }
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+})();
+// look = 'space' or a color number
+function skinLook(roots, look) {
+  for (const r of roots) if (r) r.traverse((o) => {
+    const m = o.material;
+    if (!m || !m.userData || !m.userData.skin) return;
+    const space = look === 'space';
+    if (!!m.map !== space) m.needsUpdate = true;
+    m.map = space ? spaceTex : null;
+    m.emissiveMap = space ? spaceTex : null;
+    m.emissive.setHex(space ? 0xffffff : 0x000000);
+    m.emissiveIntensity = space ? 0.6 : 1;
+    m.color.setHex(space ? 0xffffff : look);
+  });
+}
 function outlined(geo, mat, s = 1.07) {
   const m = new THREE.Mesh(geo, mat);
   const o = new THREE.Mesh(geo, outlineMat);
@@ -315,11 +353,11 @@ return body;
 const body = makeBody();
 scene.add(body);
 
-// arms: long skinny tubes from shoulders to hands
-const armGeo = new THREE.CylinderGeometry(0.016, 0.016, 1, 10, 1, true);
+// arms: tubes from shoulders to hands, a bit thicker at the shoulder
+const armGeo = new THREE.CylinderGeometry(0.022, 0.028, 1, 14, 1, false);
 armGeo.translate(0, 0.5, 0);
 function makeArm() {
-  const a = outlined(armGeo, skinMat(), new V(1.5, 1, 1.5));
+  const a = outlined(armGeo, skinMat(), new V(1.22, 1, 1.22));
   a.visible = false;
   scene.add(a);
   return a;
@@ -629,79 +667,90 @@ function updateAvatar(handList = hands) {
 }
 
 // ---------- the computer: room code + name, typed on an in-game keyboard ----------
+// There is one computer per map (lobby, tag arena, punch platform). They all share the same screen.
 const PC = new V(2.6, 0, -2.0), DESK_TOP = 0.5, KU = 0.075;
-const computer = new THREE.Group();
-computer.position.copy(PC);
-lobbyMap.add(computer);
 const deskMat = new THREE.MeshLambertMaterial({ color: 0x4b2d73 });
 const darkMat = new THREE.MeshLambertMaterial({ color: 0x1c1030 });
-function pcBox(w, h, d, mat, x, y, z) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-  m.position.set(x, y, z);
-  computer.add(m);
-  return m;
-}
-pcBox(1.1, 0.05, 0.7, deskMat, 0, DESK_TOP - 0.025, 0);
-for (const [x, z] of [[-0.5, -0.3], [0.5, -0.3], [-0.5, 0.3], [0.5, 0.3]]) pcBox(0.06, DESK_TOP - 0.05, 0.06, deskMat, x, (DESK_TOP - 0.05) / 2, z);
-pcBox(0.08, 0.2, 0.08, darkMat, 0, DESK_TOP + 0.1, -0.25);
-pcBox(0.92, 0.58, 0.05, darkMat, 0, DESK_TOP + 0.47, -0.25);
 const screenCv = document.createElement('canvas');
 screenCv.width = 640; screenCv.height = 400;
 const screenTex = new THREE.CanvasTexture(screenCv);
 screenTex.colorSpace = THREE.SRGBColorSpace;
-const pcScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.52), new THREE.MeshBasicMaterial({ map: screenTex, fog: false }));
-pcScreen.position.set(0, DESK_TOP + 0.47, -0.224);
-computer.add(pcScreen);
+const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, fog: false });
 
 const KEY_ROWS = [
   '1234567890'.split(''),
   'QWERTYUIOP'.split(''),
   [...'ASDFGHJKL', 'DEL'],
   [...'ZXCVBNM', 'SPACE'],
-  ['ROOM', 'NAME', 'JOIN', 'LEAVE', 'MIC']
+  ['ROOM', 'NAME', 'COLOR', 'JOIN', 'LEAVE', 'MIC']
 ];
-const KEY_W = { DEL: 1.5, SPACE: 2.5, ROOM: 2.2, NAME: 2.2, JOIN: 2.2, LEAVE: 2.2, MIC: 2.2 };
-const keyMeshes = [];
+const KEY_W = { DEL: 1.5, SPACE: 2.5, ROOM: 2, NAME: 2, COLOR: 2, JOIN: 2, LEAVE: 2, MIC: 2 };
+const keyMeshes = []; // keys of every computer (each knows which map it's in)
 const keySideMat = new THREE.MeshLambertMaterial({ color: 0xd9d0ee });
-KEY_ROWS.forEach((row, r) => {
-  const total = row.reduce((s, k) => s + (KEY_W[k] || 1), 0) * KU;
-  let x = -total / 2;
-  const z = 0.1 + (r - 2) * KU;
-  for (const k of row) {
-    const w = (KEY_W[k] || 1) * KU;
-    const cv = document.createElement('canvas');
-    cv.width = Math.round(64 * w / KU); cv.height = 64;
-    const g = cv.getContext('2d');
-    const special = k.length > 1;
-    g.fillStyle = k === 'JOIN' ? '#9be59b' : k === 'LEAVE' ? '#ff9e9e' : k === 'MIC' ? '#ffe08a' : special ? '#cdb6ff' : '#f6f2ff';
-    g.fillRect(0, 0, cv.width, 64);
-    g.fillStyle = '#2a1450';
-    g.font = `bold ${special ? 24 : 36}px system-ui, sans-serif`;
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(k === 'SPACE' ? 'space' : k, cv.width / 2, 34);
-    const tex = new THREE.CanvasTexture(cv);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const topMat = new THREE.MeshLambertMaterial({ map: tex });
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w - 0.007, 0.025, KU - 0.007),
-      [keySideMat, keySideMat, topMat, keySideMat, keySideMat, keySideMat]);
-    m.position.set(x + w / 2, DESK_TOP + 0.0125, z);
-    m.userData = { key: k, press: 0, baseY: m.position.y, x0: PC.x + x, x1: PC.x + x + w, z0: PC.z + z - KU / 2, z1: PC.z + z + KU / 2 };
+const keyTopMats = {};
+function keyTopMat(k, w) {
+  if (keyTopMats[k]) return keyTopMats[k];
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(64 * w / KU); cv.height = 64;
+  const g = cv.getContext('2d');
+  const special = k.length > 1;
+  g.fillStyle = k === 'JOIN' ? '#9be59b' : k === 'LEAVE' ? '#ff9e9e' : k === 'MIC' ? '#ffe08a' : k === 'COLOR' ? '#8fd8ff' : special ? '#cdb6ff' : '#f6f2ff';
+  g.fillRect(0, 0, cv.width, 64);
+  g.fillStyle = '#2a1450';
+  g.font = `bold ${special ? 24 : 36}px system-ui, sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(k === 'SPACE' ? 'space' : k, cv.width / 2, 34);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return (keyTopMats[k] = new THREE.MeshLambertMaterial({ map: tex }));
+}
+// build a computer (desk, monitor, keyboard) at pos inside a map group; its colliders go into colliderList
+function makeComputer(parent, pos, colliderList, mapName) {
+  const computer = new THREE.Group();
+  computer.position.copy(pos);
+  parent.add(computer);
+  const pcBox = (w, h, d, mat, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
     computer.add(m);
-    keyMeshes.push(m);
-    x += w;
-  }
-});
-
-// desk + keyboard and monitor are solid for hands (keys are pressed by tapping them)
-colliders.push({
-  min: new V(PC.x - 0.55, 0, PC.z - 0.35), max: new V(PC.x + 0.55, DESK_TOP + 0.025, PC.z + 0.35),
-  onTap: (p, n) => {
-    if (n.y < 0.5) return;
-    const k = keyMeshes.find((m) => { const u = m.userData; return p.x >= u.x0 - 0.004 && p.x <= u.x1 + 0.004 && p.z >= u.z0 - 0.004 && p.z <= u.z1 + 0.004; });
-    if (k) pressKey(k);
-  }
-});
-colliders.push({ min: new V(PC.x - 0.46, DESK_TOP, PC.z - 0.28), max: new V(PC.x + 0.46, DESK_TOP + 0.76, PC.z - 0.22) });
+  };
+  pcBox(1.1, 0.05, 0.7, deskMat, 0, DESK_TOP - 0.025, 0);
+  for (const [x, z] of [[-0.5, -0.3], [0.5, -0.3], [-0.5, 0.3], [0.5, 0.3]]) pcBox(0.06, DESK_TOP - 0.05, 0.06, deskMat, x, (DESK_TOP - 0.05) / 2, z);
+  pcBox(0.08, 0.2, 0.08, darkMat, 0, DESK_TOP + 0.1, -0.25);
+  pcBox(0.92, 0.58, 0.05, darkMat, 0, DESK_TOP + 0.47, -0.25);
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.52), screenMat);
+  scr.position.set(0, DESK_TOP + 0.47, -0.224);
+  computer.add(scr);
+  const mine = [];
+  KEY_ROWS.forEach((row, r) => {
+    const total = row.reduce((s, k) => s + (KEY_W[k] || 1), 0) * KU;
+    let x = -total / 2;
+    const z = 0.1 + (r - 2) * KU;
+    for (const k of row) {
+      const w = (KEY_W[k] || 1) * KU;
+      const top = keyTopMat(k, w);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w - 0.007, 0.025, KU - 0.007),
+        [keySideMat, keySideMat, top, keySideMat, keySideMat, keySideMat]);
+      m.position.set(x + w / 2, DESK_TOP + 0.0125, z);
+      m.userData = { key: k, map: mapName, press: 0, baseY: m.position.y, x0: pos.x + x, x1: pos.x + x + w, z0: pos.z + z - KU / 2, z1: pos.z + z + KU / 2 };
+      computer.add(m);
+      keyMeshes.push(m); mine.push(m);
+      x += w;
+    }
+  });
+  // desk + keyboard and monitor are solid for hands (keys are pressed by tapping them)
+  colliderList.push({
+    min: new V(pos.x - 0.55, pos.y, pos.z - 0.35), max: new V(pos.x + 0.55, pos.y + DESK_TOP + 0.025, pos.z + 0.35),
+    onTap: (p, n) => {
+      if (n.y < 0.5) return;
+      const k = mine.find((m) => { const u = m.userData; return p.x >= u.x0 - 0.004 && p.x <= u.x1 + 0.004 && p.z >= u.z0 - 0.004 && p.z <= u.z1 + 0.004; });
+      if (k) pressKey(k);
+    }
+  });
+  colliderList.push({ min: new V(pos.x - 0.46, pos.y + DESK_TOP, pos.z - 0.28), max: new V(pos.x + 0.46, pos.y + DESK_TOP + 0.76, pos.z - 0.22) });
+  return computer;
+}
+makeComputer(lobbyMap, PC, colliders, 'lobby');
 
 let typing = 'ROOM';
 let roomText = '';
@@ -709,6 +758,20 @@ let playerName = '';
 try { playerName = localStorage.getItem('nova-name') || ''; } catch (e) {}
 if (!playerName) playerName = 'NOVA' + Math.floor(100 + Math.random() * 900);
 let netStatus = 'not connected';
+// color: R, G, B numbers (0-255) typed on the computer. Tap COLOR to pick R, again for G, again for B.
+// (saved and sent to other players as a 6-character hex string)
+const COLOR_RE = /^[0-9A-F]{6}$/;
+let colorCode = 'F3F0EA';
+try { const c = localStorage.getItem('nova-color'); if (c && COLOR_RE.test(c)) colorCode = c; } catch (e) {}
+const rgbText = [0, 2, 4].map((i) => String(parseInt(colorCode.slice(i, i + 2), 16)));
+let colorCh = 0; // which of R / G / B is being typed
+const myColor = () => parseInt(colorCode, 16);
+function setChannel(i, t) {
+  if (t.length && +t > 255) t = '255';
+  rgbText[i] = t;
+  colorCode = rgbText.map((x) => Math.min(255, +x || 0).toString(16).padStart(2, '0')).join('').toUpperCase();
+  try { localStorage.setItem('nova-color', colorCode); } catch (e) {}
+}
 
 function setName(n) {
   playerName = n;
@@ -729,17 +792,31 @@ function pressKey(m) {
   m.userData.press = 0.12;
   clickFx();
   const k = m.userData.key;
-  if (k === 'ROOM' || k === 'NAME') typing = k;
+  if (k === 'COLOR') { if (typing === 'COLOR') colorCh = (colorCh + 1) % 3; else { typing = 'COLOR'; colorCh = 0; } }
+  else if (k === 'ROOM' || k === 'NAME') typing = k;
   else if (k === 'DEL') {
     if (typing === 'ROOM') roomText = roomText.slice(0, -1);
+    else if (typing === 'COLOR') setChannel(colorCh, rgbText[colorCh].slice(0, -1));
     else setName(playerName.slice(0, -1));
   } else if (k === 'JOIN') {
-    if (roomText.length) netJoin(roomText); else netStatus = 'type a room code first';
+    if (!roomText.length) netStatus = 'type a room code first';
+    else {
+      // inside a game mode's map, JOIN joins that code's room for the same game mode
+      const sfx = modeSuffix();
+      if (sfx) { tag.prevRoom = roomText; if (sfx === PUNCH_SUFFIX) resetPunch(); if (sfx === INF_SUFFIX) resetInfection(); }
+      netJoin(roomText + sfx);
+    }
   } else if (k === 'LEAVE') netLeave();
   else if (k === 'MIC') { if (!voice.mic) startMic(); else toggleMute(); }
   else {
     const ch = k === 'SPACE' ? ' ' : k;
     if (typing === 'ROOM') { if (ch !== ' ' && roomText.length < 10) roomText += ch; }
+    else if (typing === 'COLOR') {
+      if (/^[0-9]$/.test(ch)) {
+        const cur = rgbText[colorCh] === '0' ? '' : rgbText[colorCh];
+        setChannel(colorCh, cur.length >= 3 ? ch : cur + ch); // a full number starts over
+      }
+    }
     else if (playerName.length < 12) setName(playerName + ch);
   }
   drawScreen();
@@ -753,19 +830,37 @@ function drawScreen() {
   g.fillText('NOVA COMPUTER', 30, 58);
   const field = (label, value, y, active) => {
     g.strokeStyle = active ? '#ffffff' : '#5b3a8f'; g.lineWidth = active ? 5 : 3;
-    g.strokeRect(30, y, 580, 70);
-    g.fillStyle = '#a98bd6'; g.font = 'bold 20px system-ui, sans-serif';
-    g.fillText(label, 44, y + 26);
-    g.fillStyle = '#ffffff'; g.font = 'bold 32px ui-monospace, monospace';
-    g.fillText(value + (active ? '_' : ''), 44, y + 60);
+    g.strokeRect(30, y, 580, 62);
+    g.fillStyle = '#a98bd6'; g.font = 'bold 18px system-ui, sans-serif';
+    g.fillText(label, 44, y + 22);
+    g.fillStyle = '#ffffff'; g.font = 'bold 30px ui-monospace, monospace';
+    g.fillText(value + (active ? '_' : ''), 44, y + 52);
   };
-  field('ROOM CODE', roomText, 85, typing === 'ROOM');
-  field('NAME', playerName, 172, typing === 'NAME');
+  field('ROOM CODE', roomText, 72, typing === 'ROOM');
+  field('NAME', playerName, 142, typing === 'NAME');
+  // RGB field: three numbers, the one being typed is highlighted
+  {
+    const y = 212, active = typing === 'COLOR';
+    g.strokeStyle = active ? '#ffffff' : '#5b3a8f'; g.lineWidth = active ? 5 : 3;
+    g.strokeRect(30, y, 580, 62);
+    g.fillStyle = '#a98bd6'; g.font = 'bold 18px system-ui, sans-serif';
+    g.fillText(active ? 'COLOR (0-255) - tap COLOR for next' : 'COLOR (0-255)', 44, y + 22);
+    ['R', 'G', 'B'].forEach((ch, i) => {
+      const x = 44 + i * 160, on = active && colorCh === i;
+      if (on) { g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(x - 6, y + 27, 150, 32); }
+      g.fillStyle = ['#ff8a8a', '#8aff9b', '#8ab8ff'][i]; g.font = 'bold 30px ui-monospace, monospace';
+      g.fillText(ch, x, y + 52);
+      g.fillStyle = '#ffffff';
+      g.fillText(rgbText[i] + (on ? '_' : ''), x + 30, y + 52);
+    });
+  }
+  g.fillStyle = '#' + colorCode; g.fillRect(530, 220, 70, 46);
+  g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.strokeRect(530, 220, 70, 46);
   g.fillStyle = net.room ? '#9be59b' : '#ffcf8a'; g.font = 'bold 24px system-ui, sans-serif';
-  g.fillText(netStatus, 30, 295);
+  g.fillText(netStatus, 30, 308);
   if (net.room) {
     g.fillStyle = '#ffffff'; g.font = '22px system-ui, sans-serif';
-    g.fillText(`players here: ${remotes.size + 1}`, 30, 330);
+    g.fillText(`players here: ${remotes.size + 1}`, 30, 342);
   }
   const micTxt = voice.micState === 'on' ? (voice.muted ? 'mic: MUTED (tap MIC)' : 'mic: on (tap MIC to mute)')
     : voice.micState === 'blocked' ? 'mic: blocked - allow it in browser settings'
@@ -774,10 +869,10 @@ function drawScreen() {
   g.fillStyle = voice.micState === 'on' && !voice.muted ? '#9be59b' : '#ffcf8a';
   g.font = '20px system-ui, sans-serif';
   g.textAlign = 'right';
-  g.fillText(micTxt, 610, 330);
+  g.fillText(micTxt, 610, 342);
   g.textAlign = 'left';
   g.fillStyle = '#8a6cb8'; g.font = '18px system-ui, sans-serif';
-  g.fillText('tap ROOM or NAME, type, then JOIN', 30, 378);
+  g.fillText('tap ROOM, NAME or COLOR, type, then JOIN', 30, 382);
   screenTex.needsUpdate = true;
 }
 
@@ -948,7 +1043,7 @@ function netTick(dt, handList) {
   sendTimer += dt;
   if (sendTimer < 0.05 || !net.peer || !net.conns.size) return;
   sendTimer = 0;
-  const msg = { t: 's', id: net.peer.id, n: (playerName.trim() || 'NOVA').slice(0, 12), d: myState(handList) };
+  const msg = { t: 's', id: net.peer.id, n: (playerName.trim() || 'NOVA').slice(0, 12), c: colorCode, d: myState(handList) };
   for (const c of net.conns.values()) if (c.open) c.send(msg);
 }
 
@@ -986,6 +1081,7 @@ function applyRemote(m) {
   r.d = m.d;
   r.last = performance.now();
   r.name = String(m.n || 'NOVA').slice(0, 12);
+  r.color = typeof m.c === 'string' && COLOR_RE.test(m.c) ? parseInt(m.c, 16) : SKIN;
 }
 
 function removeRemote(id) {
@@ -1483,16 +1579,17 @@ function updateTag(dt, handList) {
       }
     }
   }
-  // colors (IT in tag, or infected in infection)
-  const meIt = isIt(myId());
-  if (meIt !== tag.myTint) {
-    tag.myTint = meIt;
-    tintRoots([headG, body, ...[...hands, ...flatHands].flatMap((h) => [h.visual, h.arm])], meIt ? IT_COLOR : SKIN);
+  // looks: space texture if IT in tag / infected, otherwise the player's color code
+  const myLook = isIt(myId()) ? 'space' : myColor();
+  if (myLook !== tag.myTint) {
+    tag.myTint = myLook;
+    skinLook([headG, body, ...[...hands, ...flatHands].flatMap((h) => [h.visual, h.arm])], myLook);
   }
   for (const [id, r] of remotes) {
-    const it = isIt(id);
-    if (r.tint !== it) { r.tint = it; tintRoots([r.head, r.body, ...r.hands, ...r.arms], it ? IT_COLOR : SKIN); }
+    const look = isIt(id) ? 'space' : (r.color ?? SKIN);
+    if (r.tint !== look) { r.tint = look; skinLook([r.head, r.body, ...r.hands, ...r.arms], look); }
   }
+  spaceTex.offset.x = (performance.now() / 1000 * 0.03) % 1;
   drawBoard();
 }
 
@@ -1658,6 +1755,16 @@ function drawPunchBoard() {
   pBoardTex.needsUpdate = true;
 }
 drawPunchBoard();
+
+// a computer in each game mode's map too (same screen as the lobby one)
+makeComputer(tagMap, new V(2.6, 0, 9), mapColliders.tag, 'tag');
+makeComputer(punchMap, new V(-3.5, 0, 4.3), mapColliders.punch, 'punch');
+// the suffix of the game mode whose map you're in ('' in the lobby)
+function modeSuffix() {
+  if (currentMap === 'punch') return PUNCH_SUFFIX;
+  if (currentMap === 'tag') return arenaMode === 'infection' ? INF_SUFFIX : TAG_SUFFIX;
+  return '';
+}
 
 makePortal(lobbyMap, new V(16, 0, -2), -Math.PI / 2, 'PUNCH', 0.98, enterPunch);   // normal map -> punch map (faces spawn)
 const punchExit = makePortal(punchMap, new V(0, 0, 5.2), Math.PI, 'LOBBY', 0.55, () => exitToLobby(PUNCH_LOBBY_ARRIVE, Math.PI / 2));
@@ -1963,7 +2070,7 @@ const raycaster = new THREE.Raycaster();
 function pokeAt(nx, ny) {
   raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
   raycaster.far = 3.5;
-  const hit = raycaster.intersectObjects(keyMeshes, false)[0];
+  const hit = raycaster.intersectObjects(keyMeshes.filter((m) => m.userData.map === currentMap), false)[0];
   if (hit) { pressKey(hit.object); return true; }
   return false;
 }
